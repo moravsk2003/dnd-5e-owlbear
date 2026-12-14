@@ -1,0 +1,407 @@
+import OBR from "./obr-sdk.js";
+import { rollFormula } from "./dice.js";
+import { store, NS, abilityMod, fmtMod } from "./store.js";
+import { bridge } from "./bridge.js";
+import { syncEntryBar } from "./token-bars.js";
+
+const PROXIMITY_DEBOUNCE_MS = 700;
+const PRE_TURN_DELAY_MS = 1000;
+const POST_TURN_DELAY_MS = 1400;
+const SKIP_TURN_DELAY_MS = 650;
+const CLEAR_COOLDOWN_MS = 4000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isAlive(entry) {
+  const conds = entry?.conditions || [];
+  return (Number(entry?.hp) || 0) > 0 && !conds.includes("Без свідомості");
+}
+
+function isIncapacitated(entry) {
+  const conds = entry?.conditions || [];
+  return !isAlive(entry) || conds.includes("Паралізований") || conds.includes("Приголомшений");
+}
+
+function uniqueNpcName(baseName, takenNames) {
+  if (!takenNames.has(baseName)) {
+    takenNames.add(baseName);
+    return baseName;
+  }
+  let n = 2;
+  while (takenNames.has(`${baseName} ${n}`)) n += 1;
+  const res = `${baseName} ${n}`;
+  takenNames.add(res);
+  return res;
+}
+
+class AutoCombatController {
+  constructor() {
+    this.enabled = false;
+    this.runningTurn = false;
+    this.scanning = false;
+    this.statusText = "Вимкнено";
+    this.consecutiveErrors = 0;
+    this.clearCooldownUntil = 0;
+    this.listeners = new Set();
+    this.uiState = null;
+    this.rerender = () => {};
+    this._scanTimer = null;
+    this._initialized = false;
+  }
+
+  onChange(cb) {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  _emit() {
+    this.listeners.forEach((cb) => cb());
+  }
+
+  _setStatus(text) {
+    if (this.statusText === text) return;
+    this.statusText = text;
+    this._emit();
+  }
+
+  init(uiState, rerender) {
+    this.uiState = uiState;
+    this.rerender = rerender || (() => {});
+    if (this._initialized) return;
+    this._initialized = true;
+
+    store.subscribe(() => {
+      if (!this.enabled || !store.isGM) return;
+      this._maybeRunAiTurn();
+    });
+
+    if (OBR.isAvailable && OBR.scene?.items?.onChange) {
+      OBR.scene.items.onChange(() => {
+        if (!this.enabled || !store.isGM) return;
+        clearTimeout(this._scanTimer);
+        this._scanTimer = setTimeout(() => this._checkProximity(), PROXIMITY_DEBOUNCE_MS);
+      });
+    }
+
+    if (OBR.isAvailable && OBR.scene?.onReadyChange) {
+      OBR.scene.onReadyChange((ready) => {
+        if (ready && this.enabled && store.isGM) {
+          clearTimeout(this._scanTimer);
+          this._scanTimer = setTimeout(() => this._checkProximity(), PROXIMITY_DEBOUNCE_MS);
+        }
+      });
+    }
+  }
+
+  setEnabled(next) {
+    const target = Boolean(next);
+    if (this.enabled === target) return;
+    this.enabled = target;
+    this.consecutiveErrors = 0;
+    if (!target) {
+      clearTimeout(this._scanTimer);
+      if (this.uiState) this.uiState.aiBusyEntryId = null;
+      this._setStatus("Вимкнено");
+      return;
+    }
+    this._setStatus("Активно: спостерігаю за картою");
+    this._checkProximity();
+    this._maybeRunAiTurn();
+  }
+
+  toggle() {
+    this.setEnabled(!this.enabled);
+  }
+
+  noteCombatCleared() {
+    this.clearCooldownUntil = Date.now() + CLEAR_COOLDOWN_MS;
+  }
+
+  async _notify(message, variant = "INFO") {
+    if (OBR.isAvailable && OBR.notification?.show) {
+      try {
+        await OBR.notification.show(message, variant);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async _checkProximity() {
+    if (!this.enabled || !store.isGM || !OBR.isAvailable || this.scanning) return;
+    if (Date.now() < this.clearCooldownUntil) return;
+
+    const snap = store.getSnapshot();
+    const factions = snap.factions || {};
+    if (!factions.autoAggro) return;
+
+    this.scanning = true;
+    try {
+      if (!(await OBR.scene.isReady())) return;
+      const [dpi, items] = await Promise.all([
+        OBR.scene.grid.getDpi(),
+        OBR.scene.items.getItems(
+          (it) => it.type === "IMAGE" && (it.layer === "CHARACTER" || it.layer === "PROP") && it.visible
+        ),
+      ]);
+      if (!dpi || items.length < 2) return;
+
+      const latest = store.getSnapshot();
+      const radius = Math.max(1, Number(latest.factions?.aggroRadius) || 6);
+      const entriesByToken = new Map();
+      const entriesBySheet = new Map();
+      for (const e of latest.combat.entries || []) {
+        if (e.tokenId) entriesByToken.set(e.tokenId, e);
+        if (e.kind === "pc" && e.refId) entriesBySheet.set(e.refId, e);
+      }
+
+      const nodes = [];
+      for (const item of items) {
+        const sheetId = item.metadata?.[`${NS}/sheetId`];
+        const pc = sheetId ? latest.characters[sheetId] : null;
+        const npc = sheetId ? latest.npcs[sheetId] : null;
+        const entry = entriesByToken.get(item.id) || (pc ? entriesBySheet.get(pc.id) : null);
+        if (!pc && !npc && !entry) continue;
+
+        const kind = pc ? "pc" : entry?.kind || "npc";
+        const sheet = pc || npc;
+        const faction = sheet?.faction || entry?.faction || (kind === "pc" ? "party" : "monsters");
+        const hp = Number(entry ? entry.hp : sheet?.hp ?? 10);
+        const conds = entry?.conditions || [];
+        if (hp <= 0 || conds.includes("Без свідомості")) continue;
+
+        nodes.push({
+          item,
+          kind,
+          sheet,
+          entry,
+          faction,
+          gx: Math.floor((Number(item.position?.x) || 0) / dpi),
+          gy: Math.floor((Number(item.position?.y) || 0) / dpi),
+        });
+      }
+
+      if (nodes.length < 2) return;
+
+      const triggeredNodes = new Set();
+      const aggroFactions = new Set();
+      for (let i = 0; i < nodes.length; i += 1) {
+        for (let j = i + 1; j < nodes.length; j += 1) {
+          const a = nodes[i];
+          const b = nodes[j];
+          if (!store.areFactionsHostile(a.faction, b.faction)) continue;
+          const dist = Math.max(Math.abs(a.gx - b.gx), Math.abs(a.gy - b.gy));
+          if (dist <= radius) {
+            triggeredNodes.add(a);
+            triggeredNodes.add(b);
+            aggroFactions.add(a.faction);
+            aggroFactions.add(b.faction);
+          }
+        }
+      }
+
+      if (triggeredNodes.size === 0) return;
+
+      const pullRadius = radius + 3;
+      const toJoin = [];
+      for (const n of nodes) {
+        if (n.entry) continue; // already in combat
+        if (!aggroFactions.has(n.faction)) continue;
+        const nearTrigger = [...triggeredNodes].some(
+          (t) => Math.max(Math.abs(n.gx - t.gx), Math.abs(n.gy - t.gy)) <= pullRadius
+        );
+        if (nearTrigger) toJoin.push(n);
+      }
+
+      let changed = false;
+      const takenNames = new Set((latest.combat.entries || []).map((e) => e.name));
+      const newNpcEntries = [];
+
+      for (const n of toJoin) {
+        const dexMod = abilityMod(n.sheet?.abilities?.dex ?? 10);
+        const initBonus = dexMod + (Number(n.sheet?.initiativeBonus) || 0);
+        const roll = rollFormula(`1d20${fmtMod(initBonus)}`, {
+          label: `Ініціатива: ${n.sheet?.name || n.item.name}`,
+          roller: n.sheet?.name || n.item.name,
+          secret: false,
+        });
+        await store.recordRoll(roll);
+
+        if (n.kind === "pc" && n.sheet) {
+          await store.putCharacterInCombat(n.sheet.id, roll.total, n.item.id);
+          changed = true;
+        } else {
+          const baseName = n.sheet?.name || n.item.name || "NPC";
+          const name = uniqueNpcName(baseName, takenNames);
+          const maxHp = Number(n.sheet?.maxHp ?? n.sheet?.hp ?? 10);
+          newNpcEntries.push({
+            kind: "npc",
+            refId: n.sheet?.id || null,
+            name,
+            initiative: roll.total,
+            hp: maxHp,
+            maxHp,
+            ac: Number(n.sheet?.ac ?? 12),
+            faction: n.faction,
+            hidden: false,
+            tokenId: n.item.id,
+          });
+        }
+      }
+
+      if (newNpcEntries.length > 0) {
+        const updated = await store.addToCombat(newNpcEntries);
+        for (const payload of newNpcEntries) {
+          const created = updated.entries.find((e) => e.tokenId === payload.tokenId);
+          if (created) await syncEntryBar(created);
+        }
+        changed = true;
+      }
+
+      const afterJoin = store.getSnapshot().combat;
+      if (afterJoin.entries.length >= 2 && !afterJoin.active) {
+        await store.mutateCombat((c) => ({
+          ...c,
+          active: true,
+          activeId: c.activeId || c.entries[0]?.id || null,
+        }));
+        await this._notify("⚔ Ворожі групи зблизились! Почався бій!", "WARNING");
+      } else if (changed) {
+        await this._notify("⚔ Нові учасники приєдналися до бою!", "INFO");
+      }
+    } catch (err) {
+      console.warn("Proximity aggro error:", err);
+    } finally {
+      this.scanning = false;
+    }
+  }
+
+  async _maybeRunAiTurn() {
+    if (!this.enabled || !store.isGM || this.runningTurn) return;
+    const snap = store.getSnapshot();
+    const { combat, factions } = snap;
+    if (!factions?.autoTurns) {
+      this._setStatus("Авто-аґро увімкнено (авто-ходи вимк.)");
+      return;
+    }
+    if (!combat?.active || !combat.entries?.length) {
+      this._setStatus("Очікую бою або зближення груп");
+      return;
+    }
+
+    const alive = combat.entries.filter(isAlive);
+    if (combat.entries.length >= 2) {
+      let hasHostilePair = false;
+      for (let i = 0; i < alive.length && !hasHostilePair; i += 1) {
+        for (let j = i + 1; j < alive.length; j += 1) {
+          if (store.areFactionsHostile(alive[i].faction, alive[j].faction)) {
+            hasHostilePair = true;
+            break;
+          }
+        }
+      }
+      if (!hasHostilePair) {
+        this.runningTurn = true;
+        try {
+          await store.mutateCombat((c) => ({ ...c, active: false }));
+          this._setStatus("Бій завершено");
+          await this._notify("🏆 Бій завершено: ворожих сторін не залишилось!", "SUCCESS");
+        } finally {
+          this.runningTurn = false;
+        }
+        return;
+      }
+    }
+
+    const active = combat.entries.find((e) => e.id === combat.activeId) || combat.entries[0];
+    if (!active) return;
+
+    if (active.kind === "pc" && !isIncapacitated(active)) {
+      this._setStatus(`Чекаю хід гравця: ${active.name}`);
+      return;
+    }
+
+    if (isIncapacitated(active)) {
+      this.runningTurn = true;
+      this._setStatus(`Пропуск ходу: ${active.name}`);
+      try {
+        await sleep(SKIP_TURN_DELAY_MS);
+        const cur = store.getSnapshot().combat;
+        if (this.enabled && cur.active && cur.activeId === active.id) {
+          await store.stepTurn(1);
+        }
+      } finally {
+        this.runningTurn = false;
+      }
+      return;
+    }
+
+    // Alive NPC turn driven by LLM
+    this.runningTurn = true;
+    this._setStatus(`🤖 Хід ШІ: ${active.name}`);
+    if (this.uiState) this.uiState.aiBusyEntryId = active.id;
+    this.rerender();
+
+    try {
+      await sleep(PRE_TURN_DELAY_MS);
+      const midCombat = store.getSnapshot().combat;
+      if (!this.enabled || !midCombat.active || midCombat.activeId !== active.id) return;
+
+      const resp = await fetch(`${bridge.httpBase}/api/ai/npc-turn`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entryId: active.id }),
+      });
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+
+      const aiData = res.data;
+      if (this.uiState) this.uiState.lastAiTurn = aiData;
+      this.consecutiveErrors = 0;
+
+      if (factions.autoDamage && aiData.hit && aiData.damageRoll && (aiData.targetEntryId || aiData.targetCharId)) {
+        const dmg = Number(aiData.damageRoll.total) || 0;
+        if (aiData.targetEntryId) {
+          const updated = await store.changeEntryHp(aiData.targetEntryId, { delta: -dmg });
+          const tgt = updated.entries.find((e) => e.id === aiData.targetEntryId);
+          if (tgt && tgt.hp <= 0 && !(tgt.conditions || []).includes("Без свідомості")) {
+            await store.patchEntry(tgt.id, (e) => ({
+              conditions: [...new Set([...(e.conditions || []), "Без свідомості"])],
+            }));
+          }
+        } else if (aiData.targetCharId) {
+          await store.changeCharacterHp(aiData.targetCharId, -dmg);
+        }
+        aiData.applied = true;
+      }
+
+      if (this.uiState) this.uiState.aiBusyEntryId = null;
+      this.rerender();
+
+      await sleep(POST_TURN_DELAY_MS);
+      const afterCombat = store.getSnapshot().combat;
+      if (this.enabled && afterCombat.active && afterCombat.activeId === active.id) {
+        await store.stepTurn(1);
+      }
+    } catch (err) {
+      console.error("AutoCombat turn failed:", err);
+      this.consecutiveErrors += 1;
+      if (this.consecutiveErrors >= 2) {
+        this.setEnabled(false);
+        await this._notify(`Авто-бій зупинено через помилку: ${err?.message || err}`, "ERROR");
+      } else {
+        this._setStatus(`Помилка ходу (${err?.message || err})`);
+      }
+    } finally {
+      if (this.uiState && this.uiState.aiBusyEntryId === active.id) {
+        this.uiState.aiBusyEntryId = null;
+      }
+      this.runningTurn = false;
+      this.rerender();
+    }
+  }
+}
+
+export const autoCombat = new AutoCombatController();

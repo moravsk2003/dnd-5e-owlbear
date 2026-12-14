@@ -1,0 +1,69 @@
+name: Deploy Owlbear Extension to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Pages site
+        env:
+          REPO_FULL: ${{ github.repository }}
+        run: |
+          mkdir -p _site
+          cp -R index.html handout.html icon.svg styles.css manifest.json js _site/
+          touch _site/.nojekyll
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          owner, repo = os.environ["REPO_FULL"].split("/", 1)
+          prefix = "" if repo.lower() == f"{owner.lower()}.github.io" else f"/{repo}"
+
+          def fix_path(val):
+              if not isinstance(val, str) or val.startswith(("http://", "https://")):
+                  return val
+              if prefix and val.startswith(prefix + "/"):
+                  return val
+              return f"{prefix}/{val.lstrip('/')}" if prefix else f"/{val.lstrip('/')}"
+
+          mpath = Path("_site/manifest.json")
+          data = json.loads(mpath.read_text(encoding="utf-8"))
+          if "icon" in data:
+              data["icon"] = fix_path(data["icon"])
+          if isinstance(data.get("action"), dict):
+              for k in ("icon", "popover"):
+                  if k in data["action"]:
+                      data["action"][k] = fix_path(data["action"][k])
+          mpath.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

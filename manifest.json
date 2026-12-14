@@ -1,0 +1,15 @@
+{
+  "name": "D&D 5e Майстерня",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "icon": "/icon.svg",
+  "author": "D&D Hub",
+  "description": "Українські листи персонажів D&D 5e, NPC/монстри, трекер бою, кубики та API-міст для ГМ.",
+  "action": {
+    "title": "D&D 5e Майстерня",
+    "icon": "/icon.svg",
+    "popover": "/index.html",
+    "height": 680,
+    "width": 440
+  }
+}

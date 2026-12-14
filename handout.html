@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Хендаут D&D 5e</title>
+  <style>
+    :root {
+      --bg: #12131a;
+      --surface: #1b1d28;
+      --border: #383c52;
+      --gold: #d4af37;
+      --text: #eef0f6;
+      --muted: #98a0b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Georgia, "Times New Roman", serif;
+      height: 100%;
+    }
+    .wrap {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      padding: 14px;
+      gap: 10px;
+    }
+    .card {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--gold);
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 20px;
+      color: var(--gold);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .img-box {
+      margin-bottom: 12px;
+      text-align: center;
+    }
+    .img-box img {
+      max-width: 100%;
+      max-height: 240px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      object-fit: contain;
+    }
+    .body-text {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      color: #e4e7f0;
+    }
+    .footer {
+      display: flex;
+      justify-content: flex-end;
+    }
+    button {
+      background: #252838;
+      color: var(--text);
+      border: 1px solid var(--gold);
+      border-radius: 7px;
+      padding: 7px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover {
+      background: rgba(212, 175, 55, 0.16);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1 id="h-title">Завантаження...</h1>
+      <div id="h-img-box" class="img-box" style="display:none;">
+        <img id="h-img" alt="Хендаут" />
+      </div>
+      <div id="h-body" class="body-text"></div>
+    </div>
+    <div class="footer">
+      <button id="close-btn">Закрити</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import OBR from "./js/obr-sdk.js";
+
+    const MODAL_ID = "ua.dnd.hub/handout-modal";
+    const KEY_HANDOUTS = "ua.dnd.hub/handouts";
+    const HANDOUT_VIEW_KEY = "ua_dnd_hub_handout_view_v1";
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("id");
+
+    function readPassedHandout() {
+      try {
+        const h = JSON.parse(localStorage.getItem(HANDOUT_VIEW_KEY) || "null");
+        return h && h.id === id ? h : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function renderContent(h) {
+      document.getElementById("h-title").textContent = h.title || "Записка";
+      document.getElementById("h-body").textContent = h.body || "";
+      const imgBox = document.getElementById("h-img-box");
+      const imgEl = document.getElementById("h-img");
+      if (h.imageUrl) {
+        imgEl.src = h.imageUrl;
+        imgBox.style.display = "block";
+      } else {
+        imgBox.style.display = "none";
+      }
+    }
+
+    document.getElementById("close-btn").addEventListener("click", async () => {
+      if (OBR.isAvailable) {
+        await OBR.modal.close(MODAL_ID);
+      } else {
+        window.close();
+      }
+    });
+
+    if (OBR.isAvailable) {
+      OBR.onReady(async () => {
+        const passed = readPassedHandout();
+        if (passed) {
+          renderContent(passed);
+          return;
+        }
+        const meta = await OBR.room.getMetadata();
+        const list = meta?.[KEY_HANDOUTS] || {};
+        if (id && list[id]) {
+          renderContent(list[id]);
+        } else {
+          renderContent({
+            title: params.get("title") || "Хендаут",
+            body: params.get("body") || "Вміст не знайдено.",
+            imageUrl: params.get("img") || "",
+          });
+        }
+      });
+    } else {
+      renderContent({
+        title: params.get("title") || "Хендаут",
+        body: params.get("body") || "",
+        imageUrl: params.get("img") || "",
+      });
+    }
+  </script>
+</body>
+</html>
