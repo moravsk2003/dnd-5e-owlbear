@@ -45,7 +45,32 @@ class BridgeClient {
   }
 
   get httpBase() {
-    return this.url.replace(/^ws/i, "http").replace(/\/ws\/?$/i, "");
+    try {
+      const u = new URL(this.url);
+      u.protocol = u.protocol === "wss:" ? "https:" : "http:";
+      u.pathname = u.pathname.replace(/\/ws\/?$/i, "").replace(/\/+$/, "");
+      u.search = "";
+      u.hash = "";
+      return u.toString().replace(/\/+$/, "");
+    } catch {
+      return this.url.replace(/^ws/i, "http").replace(/\?.*$/, "").replace(/\/ws\/?$/i, "");
+    }
+  }
+
+  get token() {
+    try {
+      return new URL(this.url).searchParams.get("token") || "";
+    } catch {
+      return "";
+    }
+  }
+
+  fetch(path, init = {}) {
+    const headers = new Headers(init.headers || {});
+    if (this.token && !headers.has("X-Bridge-Token")) {
+      headers.set("X-Bridge-Token", this.token);
+    }
+    return fetch(`${this.httpBase}${path}`, { ...init, headers });
   }
 
   _status() {

@@ -349,7 +349,7 @@ class AutoCombatController {
       const midCombat = store.getSnapshot().combat;
       if (!this.enabled || !midCombat.active || midCombat.activeId !== active.id) return;
 
-      const resp = await fetch(`${bridge.httpBase}/api/ai/npc-turn`, {
+      const resp = await bridge.fetch("/api/ai/npc-turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ entryId: active.id }),

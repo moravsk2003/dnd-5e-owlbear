@@ -75,7 +75,7 @@ async function fetchServerTokenInfo(force = false) {
 
   tokenFetchInFlight = (async () => {
     try {
-      const resp = await fetch(`${localBase}/api/status`);
+      const resp = await bridge.fetch("/api/status");
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const st = await resp.json();
       cachedTokenInfo = {
@@ -255,7 +255,7 @@ function wireTokenPicker(container, kind, sheet, saveFn, rerender) {
         reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(file);
       });
-      const resp = await fetch(`${bridge.httpBase}/api/assets/upload-token`, {
+      const resp = await bridge.fetch("/api/assets/upload-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1452,7 +1452,7 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
     uiState.npcAiBusyId = n.id;
     callbacks.rerender();
     try {
-      const resp = await fetch(`${bridge.httpBase}/api/ai/npc-chat`, {
+      const resp = await bridge.fetch("/api/ai/npc-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

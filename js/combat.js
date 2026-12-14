@@ -557,7 +557,7 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
       uiState.aiBusyEntryId = entryId;
       rerender();
       try {
-        const resp = await fetch(`${bridge.httpBase}/api/ai/npc-turn`, {
+        const resp = await bridge.fetch("/api/ai/npc-turn", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ entryId }),

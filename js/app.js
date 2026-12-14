@@ -545,7 +545,7 @@ async function boot() {
     if (!store.isGM) return;
     const hint = document.getElementById("ai-status-hint");
     try {
-      const resp = await fetch(`${bridge.httpBase}/api/ai/config`);
+      const resp = await bridge.fetch("/api/ai/config");
       const res = await resp.json();
       if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
       const c = res.data || {};
@@ -605,7 +605,7 @@ async function boot() {
   document.getElementById("ai-save-btn")?.addEventListener("click", async () => {
     const hint = document.getElementById("ai-status-hint");
     try {
-      const resp = await fetch(`${bridge.httpBase}/api/ai/config`, {
+      const resp = await bridge.fetch("/api/ai/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(readAiDrawerPayload()),
@@ -625,7 +625,7 @@ async function boot() {
     if (hint) hint.textContent = "Перевіряю з'єднання з ШІ...";
     if (btn) btn.disabled = true;
     try {
-      const resp = await fetch(`${bridge.httpBase}/api/ai/test`, {
+      const resp = await bridge.fetch("/api/ai/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(readAiDrawerPayload()),
@@ -699,7 +699,7 @@ async function boot() {
   document.getElementById("restore-local-state-btn")?.addEventListener("click", async () => {
     if (!confirm("Відновити персонажів, NPC та бій із файлу state.json на ПК?")) return;
     try {
-      const resp = await fetch(`${bridge.httpBase}/api/state-file/restore`, { method: "POST" });
+      const resp = await bridge.fetch("/api/state-file/restore", { method: "POST" });
       const res = await resp.json();
       if (!resp.ok || !res.ok) {
         throw new Error(res.error || `HTTP ${resp.status}`);
