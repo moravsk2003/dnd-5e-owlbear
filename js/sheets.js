@@ -1283,7 +1283,7 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
                   ${m.mood ? `<span class="tag">${esc(m.mood)}</span>` : ""}
                   ${
                     m.role === "npc"
-                      ? `<button class="btn btn-xxs" data-ai-say-idx="${i}" title="Показати репліку в кімнаті Owlbear" style="margin-left:auto">📢</button>`
+                      ? `<button class="btn btn-xxs" data-ai-say-idx="${i}" title="Показати репліку всім гравцям" style="margin-left:auto">📢</button>`
                       : ""
                   }
                 </div>
@@ -1436,7 +1436,7 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
   container.querySelectorAll("[data-ai-say-idx]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const m = ((uiState.npcChats || {})[n.id] || [])[parseInt(btn.dataset.aiSayIdx, 10)];
-      if (m?.text) await notify(`${live().name}: «${m.text}»`, "INFO");
+      if (m?.text) await store.sayToRoom(live().name, m.text);
     });
   });
 

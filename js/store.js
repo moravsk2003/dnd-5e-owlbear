@@ -18,6 +18,7 @@ const KEY_ASSET_BASE = `${NS}/assetBase`;
 const CHANNEL_ROLL = `${NS}/roll-event`;
 const CHANNEL_HANDOUT = `${NS}/handout-show`;
 const CHANNEL_COMBAT_JOIN = `${NS}/combat-join`;
+const CHANNEL_NPC_SAY = `${NS}/npc-say`;
 
 // Used by older versions. Now every hero has its own key and GM data is not kept in the room.
 const KEY_CHARACTERS = `${NS}/characters`;
@@ -794,6 +795,12 @@ class HubStore {
       if (event?.data) this.handoutListeners.forEach((cb) => cb(event.data));
     });
 
+    OBR.broadcast.onMessage(CHANNEL_NPC_SAY, (event) => {
+      const { name, text } = event?.data || {};
+      if (!text) return;
+      OBR.notification.show(`${String(name || "NPC").slice(0, 60)}: «${String(text).slice(0, 300)}»`, "INFO").catch(() => {});
+    });
+
     OBR.broadcast.onMessage(CHANNEL_COMBAT_JOIN, (event) => {
       const { characterId, initiative } = event?.data || {};
       if (this.isGM && !this._isCombatForeign() && this.characters[characterId]) {
@@ -1180,7 +1187,7 @@ class HubStore {
         faction: c.faction || entry.faction || "party",
       };
     }
-    if (entry.kind === "npc" && entry.refId && this.gm.npcs[entry.refId]) {
+    if (entry.kind === "npc" && entry.refId && this.gm.npcs[entry.refId] && !entry.ownFaction) {
       const n = this.gm.npcs[entry.refId];
       return { ...entry, faction: n.faction || entry.faction || "monsters" };
     }
@@ -1297,6 +1304,33 @@ class HubStore {
   }
 
   // --- Factions (GM only) ---
+
+  /** The faction picked in the tracker: a hero or a single NPC changes its sheet, a copy of a monster only itself. */
+  async setEntryFaction(entryId, faction) {
+    this._requireGM();
+    const entry = this._entry(entryId);
+    if (!entry) throw new Error(`Учасника бою не знайдено: ${entryId}`);
+    if (entry.kind === "pc" && this.characters[entry.refId]) {
+      await this.patchCharacter(entry.refId, { faction });
+      return this.patchEntry(entryId, { faction, ownFaction: false });
+    }
+    if (entry.refId && this.gm.npcs[entry.refId] && this._soleEntryOf(entry.refId)) {
+      await this.patchNpc(entry.refId, { faction });
+      return this.patchEntry(entryId, { faction, ownFaction: false });
+    }
+    return this.patchEntry(entryId, { faction, ownFaction: true });
+  }
+
+  /** Shows an NPC's line to everybody in the room, the GM included. */
+  async sayToRoom(name, text) {
+    const clean = String(text || "").trim();
+    if (!clean) return { shown: false };
+    const data = { name: String(name || "NPC"), text: clean };
+    if (OBR.isAvailable) {
+      await OBR.broadcast.sendMessage(CHANNEL_NPC_SAY, data, { destination: "ALL" });
+    }
+    return { shown: true };
+  }
 
   getFaction(id) {
     return (

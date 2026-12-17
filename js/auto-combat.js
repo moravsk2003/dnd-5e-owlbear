@@ -19,6 +19,18 @@ function isAlive(entry) {
   return (Number(entry?.hp) || 0) > 0 && !conds.includes("Без свідомості");
 }
 
+/** A hero at 0 HP is dying, not dead: on their turn they roll death saves. Dead after three failures. */
+function isPcDead(entry, snap) {
+  const c = entry?.refId ? snap.characters?.[entry.refId] : null;
+  if (!c) return (Number(entry?.hp) || 0) <= 0;
+  return (Number(c.deathSaves?.fail) || 0) >= 3;
+}
+
+/** Still counts for "is the fight over": a dying hero has not lost yet. */
+function stillFighting(entry, snap) {
+  return entry.kind === "pc" ? !isPcDead(entry, snap) : isAlive(entry);
+}
+
 function isIncapacitated(entry) {
   const conds = entry?.conditions || [];
   return !isAlive(entry) || conds.includes("Паралізований") || conds.includes("Приголомшений");
@@ -291,7 +303,7 @@ class AutoCombatController {
       return;
     }
 
-    const alive = combat.entries.filter(isAlive);
+    const alive = combat.entries.filter((e) => stillFighting(e, snap));
     if (combat.entries.length >= 2) {
       let hasHostilePair = false;
       for (let i = 0; i < alive.length && !hasHostilePair; i += 1) {
@@ -307,7 +319,11 @@ class AutoCombatController {
         try {
           await store.mutateCombat((c) => ({ ...c, active: false }));
           this._setStatus("Бій завершено");
-          await this._notify("🏆 Бій завершено: ворожих сторін не залишилось!", "SUCCESS");
+          const partyStands = alive.some((e) => e.kind === "pc");
+          await this._notify(
+            partyStands ? "🏆 Бій завершено: ворогів не залишилось!" : "💀 Бій завершено: партія полягла.",
+            partyStands ? "SUCCESS" : "ERROR"
+          );
         } finally {
           this.runningTurn = false;
         }
@@ -318,12 +334,17 @@ class AutoCombatController {
     const active = combat.entries.find((e) => e.id === combat.activeId) || combat.entries[0];
     if (!active) return;
 
-    if (active.kind === "pc" && !isIncapacitated(active)) {
-      this._setStatus(`Чекаю хід гравця: ${active.name}`);
+    // Heroes are played by people: even a dying hero takes the turn to roll death saves
+    if (active.kind === "pc" && !isPcDead(active, snap)) {
+      this._setStatus(
+        (Number(active.hp) || 0) <= 0
+          ? `Рятівний кидок від смерті: ${active.name}`
+          : `Чекаю хід гравця: ${active.name}`
+      );
       return;
     }
 
-    if (isIncapacitated(active)) {
+    if (active.kind === "pc" || isIncapacitated(active)) {
       this.runningTurn = true;
       this._setStatus(`Пропуск ходу: ${active.name}`);
       try {

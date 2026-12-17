@@ -31,6 +31,7 @@
       </div>
       <p class="settings-hint">
         Запустіть <code>start.bat</code> або <code>python server.py</code> у папці <code>dnd</code>, щоб AI міг додавати карти, токени та листи напряму в кімнату.
+        Через GitHub Pages вставте сюди адресу <code>wss://…/ws?token=…</code>. Після перезапуску тунелю вона змінюється: нова є у вікні <code>start.bat</code> і у файлі <code>dnd/bridge_url.txt</code>.
       </p>
       <p id="room-usage" class="settings-hint"></p>
       <div class="settings-divider"></div>
@@ -42,7 +43,7 @@
       </div>
       <button id="restore-local-state-btn" class="btn btn-sm btn-gold" style="width:100%; margin-top:6px">💾 Відновити зі state.json (ПК)</button>
       <button id="reset-room-btn" class="btn btn-sm btn-danger" style="width:100%; margin-top:6px">🧹 Очистити кімнату (скинути все)</button>
-      <p id="state-file-hint" class="settings-hint">Автозріз: <code>dnd/state.json</code> оновлюється автоматично при змінах (1 єдиний файл, без зайвих бекапів).</p>
+      <p id="state-file-hint" class="settings-hint">Автозріз: <code>dnd/state.json</code> оновлюється автоматично. Копії (до 15 на кімнату, раз на 30 хв і перед кожним видаленням) лежать у <code>dnd/backups</code>.</p>
       <label class="toggle-inline" style="margin-top:6px">
         <input type="checkbox" id="toggle-token-bars-cb" checked />
         <span>Показувати смужки ХП на токенах</span>

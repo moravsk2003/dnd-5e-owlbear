@@ -16,6 +16,7 @@ class BridgeClient {
     this.retryTimer = null;
     this.statusListeners = new Set();
     this.replaced = false; // another tab took the bridge over: wait for the user, do not fight
+    this.failedTries = 0; // connection attempts that never opened, since the last success
     this.publicBaseUrl = null;
     this._syncTimer = null;
     this._lastSyncHash = "";
@@ -73,8 +74,22 @@ class BridgeClient {
     return fetch(`${this.httpBase}${path}`, { ...init, headers });
   }
 
+  /** A free tunnel address (GitHub Pages mode) changes whenever the tunnel restarts. */
+  get viaTunnel() {
+    try {
+      return /(\.trycloudflare\.com|\.lhr\.life)$/i.test(new URL(this.url).hostname);
+    } catch {
+      return false;
+    }
+  }
+
   _status() {
-    return { connected: this.connected, replaced: this.replaced, url: this.url };
+    return {
+      connected: this.connected,
+      replaced: this.replaced,
+      url: this.url,
+      tunnelLost: !this.connected && this.viaTunnel && this.failedTries >= 3,
+    };
   }
 
   onStatus(cb) {
@@ -196,6 +211,7 @@ class BridgeClient {
 
     ws.onopen = async () => {
       this.connected = true;
+      this.failedTries = 0;
       this.retryDelay = 1000;
       this._emitStatus();
 
@@ -234,6 +250,7 @@ class BridgeClient {
     };
 
     ws.onclose = (event) => {
+      if (!this.connected) this.failedTries += 1;
       this.ws = null;
       this.connected = false;
       this._welcomed = false;
@@ -533,6 +550,10 @@ class BridgeClient {
         if (!OBR.isAvailable) return { shown: false, preview: true };
         await OBR.notification.show(payload.message || "", payload.variant || "INFO");
         return { shown: true };
+      }
+
+      case "room.say": {
+        return await store.sayToRoom(payload.name, payload.text);
       }
 
       case "data.getAll": {

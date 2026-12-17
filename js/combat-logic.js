@@ -25,6 +25,7 @@ export function makeEntry(data, newId) {
     hidden: Boolean(data.hidden),
     kind: data.kind === "pc" ? "pc" : "npc",
     faction: data.faction || (data.kind === "pc" ? "party" : "monsters"),
+    ownFaction: Boolean(data.ownFaction), // picked in the tracker for this copy only
     refId: data.refId || null,
     tokenId: data.tokenId || null,
   };

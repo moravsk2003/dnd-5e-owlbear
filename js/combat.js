@@ -522,7 +522,7 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
     );
 
     onEntry('[data-field="faction"]', "change", (select) =>
-      store.patchEntry(entryId, { faction: select.value })
+      store.setEntryFaction(entryId, select.value)
     );
 
     onEntry('[data-act="hp-delta"]', "click", (btn) =>

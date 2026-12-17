@@ -256,8 +256,17 @@ function renderHeader(snap) {
   if (bridgeBtn) {
     bridgeBtn.style.display = isGM ? "inline-flex" : "none";
     bridgeBtn.className = `bridge-pill ${bridgeStatus.connected ? "online" : "offline"}`;
-    const label = bridgeStatus.connected ? "Онлайн" : bridgeStatus.replaced ? "в іншій вкладці" : "Офлайн";
+    const label = bridgeStatus.connected
+      ? "Онлайн"
+      : bridgeStatus.replaced
+        ? "в іншій вкладці"
+        : bridgeStatus.tunnelLost
+          ? "тунель змінився"
+          : "Офлайн";
     bridgeBtn.innerHTML = `<span class="dot"></span> API: ${label}`;
+    bridgeBtn.title = bridgeStatus.tunnelLost
+      ? "Адреса тунелю змінилась. Скопіюйте нову адресу GM Bridge WSS з вікна start.bat (або з файлу dnd/bridge_url.txt) у налаштування."
+      : "Налаштування API-мосту для AI";
   }
 
   const drawer = document.getElementById("settings-drawer");
