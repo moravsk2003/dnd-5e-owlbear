@@ -1,4 +1,5 @@
 import OBR, { buildImage } from "./obr-sdk.js";
+import { defaultTokenUrl } from "./scene-images.js";
 import { rollFormula } from "./dice.js";
 import { bridge } from "./bridge.js";
 import { syncTokenHpBar } from "./token-bars.js";
@@ -150,8 +151,8 @@ async function spawnSheetTokenOnMap(kind, sheet) {
   if (sheet.tokenAsset) {
     imageUrl = resolveAssetUrl(publicBase, sheet.tokenAsset);
   } else {
-    const borderHex = kind === "pc" ? "d4af37" : "e5534b";
-    imageUrl = `${publicBase}/api/badge.png?text=${encodeURIComponent(getInitials(sheet.name))}&border=${borderHex}`;
+    // No picture chosen: a default one that loads for everybody, server running or not
+    imageUrl = defaultTokenUrl(kind, publicBase);
   }
 
   const [vw, vh, dpi] = await Promise.all([

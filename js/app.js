@@ -7,6 +7,8 @@ import { renderCombatTab } from "./combat.js";
 import { renderToolsTab } from "./tools.js";
 import { SafeRenderer } from "./editing.js";
 import { autoCombat } from "./auto-combat.js";
+import { setupWindowResize } from "./window-size.js";
+import { repairBrokenTokenImages } from "./scene-images.js";
 import {
   syncBarsAfterHpChange,
   isTokenBarsEnabled,
@@ -785,6 +787,12 @@ async function boot() {
   }
 
   await store.init();
+  setupWindowResize().catch((err) => console.warn("Window resize skipped:", err));
+  if (OBR.isAvailable) {
+    const repair = () => store.isGM && repairBrokenTokenImages(store.publicAssetBase);
+    repair();
+    OBR.scene.onReadyChange((ready) => ready && repair());
+  }
   await setupContextMenu();
   await setupTokenDoubleClickTool();
   setupTokenSelectionSync();

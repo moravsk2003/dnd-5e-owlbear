@@ -1598,3 +1598,27 @@ html, body {
   line-height: 1;
   flex-shrink: 0;
 }
+
+/* Drag the corner to resize the Owlbear window */
+.resize-grip {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  z-index: 1000;
+  cursor: nwse-resize;
+  touch-action: none;
+  background:
+    linear-gradient(135deg, transparent 0 55%, var(--muted) 55% 62%, transparent 62% 72%, var(--muted) 72% 79%, transparent 79%);
+  opacity: 0.55;
+}
+.resize-grip:hover,
+body.is-resizing .resize-grip {
+  opacity: 1;
+}
+body.is-resizing,
+body.is-resizing * {
+  cursor: nwse-resize !important;
+  user-select: none !important;
+}
