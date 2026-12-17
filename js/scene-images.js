@@ -2,7 +2,7 @@ import OBR from "./obr-sdk.js";
 
 // Addresses this server may have had before: any quick tunnel or the local one
 const OWN_IMAGE_URL =
-  /^https?:\/\/(?:[a-z0-9-]+\.trycloudflare\.com|localhost(?::\d+)?|127\.0\.0\.1(?::\d+)?)(\/(?:assets\/|adventures\/|api\/badge\.png).*)$/i;
+  /^https?:\/\/(?:[a-z0-9-]+\.trycloudflare\.com|[a-z0-9.-]+\.lhr\.life|localhost(?::\d+)?|127\.0\.0\.1(?::\d+)?)(\/(?:assets\/|adventures\/|api\/badge\.png).*)$/i;
 
 /**
  * The free tunnel gets a new address on every start, which breaks images placed earlier.
