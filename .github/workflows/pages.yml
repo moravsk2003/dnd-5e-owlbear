@@ -30,6 +30,7 @@ jobs:
         run: |
           mkdir -p _site
           cp -R index.html handout.html icon.svg styles.css manifest.json js _site/
+          if [ -d media ]; then cp -R media _site/; fi
           touch _site/.nojekyll
           python3 - <<'PY'
           import json, os
