@@ -12,6 +12,7 @@ import { findFreeSheetToken, syncEntryBar, syncAllCombatTokenBars } from "./toke
 import { store, NS, abilityMod, fmtMod, CONDITIONS } from "./store.js";
 import { bridge } from "./bridge.js";
 import { autoCombat } from "./auto-combat.js";
+import { hpClass } from "./sheets.js";
 
 function esc(str) {
   return String(str ?? "")
@@ -304,7 +305,9 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
                       <div class="combat-entry-main">
                         <div class="combat-entry-name">
                           ${isDead ? `<span class="dead-cross" title="0 ХП (помер / повалений)">✕</span>` : ""}
-                          <span class="cmb-title-text">${esc(entry.name)}</span>
+                          <span class="cmb-title-text" title="${esc(entry.name)}">${esc(entry.name)}</span>
+                        </div>
+                        <div class="combat-entry-meta">
                           ${
                             isGM
                               ? `<select class="faction-select" data-field="faction" title="Група (фракція)" style="border-color:${esc(fac.color)}">
@@ -327,7 +330,7 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
                       <div class="combat-entry-stats">
                         ${
                           showExactHp
-                            ? `<span class="stat-pill hp-pill">${ICON_HEART} ${entry.hp}/${entry.maxHp}</span>`
+                            ? `<span class="stat-pill hp-pill ${hpClass(entry.hp, entry.maxHp)}">${ICON_HEART} ${entry.hp}/${entry.maxHp}</span>`
                             : `<span class="stat-pill">${hpStatus}</span>`
                         }
                         ${showExactHp ? `<span class="stat-pill ac-pill">${ICON_SHIELD} ${entry.ac}</span>` : ""}

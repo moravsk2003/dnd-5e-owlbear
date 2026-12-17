@@ -134,7 +134,7 @@ function renderHandoutsSub(body, snap, uiState, callbacks) {
       <div class="card">
         <label class="field"><span>Заголовок записки / хендауту</span><input class="input" data-hk="title" value="${esc(editing.title)}" /></label>
         <label class="field" style="margin-top:6px"><span>URL картинки (необов'язково)</span><input class="input" data-hk="imageUrl" value="${esc(editing.imageUrl || "")}" placeholder="https://..." /></label>
-        <label class="field" style="margin-top:6px"><span>Текст записки або опису</span><textarea class="textarea" rows="6" data-hk="body" placeholder="Текст листа, загадки чи записки...">${esc(editing.body || "")}</textarea></label>
+        <label class="field" style="margin-top:6px"><span>Текст записки або опису</span><textarea class="textarea text-long" data-autogrow rows="6" data-hk="body" placeholder="Текст листа, загадки чи записки...">${esc(editing.body || "")}</textarea></label>
         <label class="toggle-inline" style="margin-top:6px">
           <input type="checkbox" data-hk-cb="shared" ${editing.shared ? "checked" : ""} />
           <span>Видимий гравцям у списку</span>
@@ -294,7 +294,7 @@ function renderNotesSub(body, snap) {
       <span class="section-title">Таємні нотатки сесії (тільки ГМ)</span>
       <button class="btn btn-xs" id="notes-add-date">+ Заголовок</button>
     </div>
-    <textarea id="gm-notes-area" class="textarea" rows="18" placeholder="План сесії, ключові NPC, секрети, зачіпки для гравців...">${esc(snap.gmNotes || "")}</textarea>
+    <textarea id="gm-notes-area" class="textarea text-long" data-autogrow rows="18" placeholder="План сесії, ключові NPC, секрети, зачіпки для гравців...">${esc(snap.gmNotes || "")}</textarea>
     <p class="settings-hint">Зберігається автоматично на вашому комп'ютері. Гравці цього не бачать.</p>
   `;
 

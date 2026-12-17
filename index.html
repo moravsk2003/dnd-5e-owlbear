@@ -24,7 +24,10 @@
     </header>
 
     <div id="settings-drawer" class="settings-drawer" style="display:none;">
-      <div class="settings-title">Підключення до локального API-мосту</div>
+      <div class="settings-head">
+        <div class="settings-title">Підключення до локального API-мосту</div>
+        <button id="settings-close-btn" class="btn btn-xxs" title="Закрити налаштування">✕ Закрити</button>
+      </div>
       <div class="form-row">
         <input id="bridge-url-input" class="input" placeholder="ws://localhost:8765/ws" />
         <button id="bridge-save-btn" class="btn btn-sm btn-primary">Зберегти</button>

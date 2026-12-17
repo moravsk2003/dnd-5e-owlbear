@@ -5,7 +5,7 @@ import { bridge } from "./bridge.js";
 import { renderCharactersTab, renderNpcsTab } from "./sheets.js";
 import { renderCombatTab } from "./combat.js";
 import { renderToolsTab } from "./tools.js";
-import { SafeRenderer } from "./editing.js";
+import { SafeRenderer, fitTextarea, fitAllTextareas } from "./editing.js";
 import { autoCombat } from "./auto-combat.js";
 import { setupWindowResize } from "./window-size.js";
 import { repairBrokenTokenImages } from "./scene-images.js";
@@ -119,6 +119,9 @@ function renderDiceTab(container, snap) {
   const isGM = snap.role === "GM";
   const diceSides = [4, 6, 8, 10, 12, 20, 100];
   const rolls = snap.rolls || [];
+  // A hit and its damage (one attack click) are shown as one card
+  const rollsById = new Map(rolls.map((r) => [r.id, r]));
+  const pairedHitIds = new Set(rolls.filter((r) => r.pairOf && rollsById.has(r.pairOf)).map((r) => r.pairOf));
   const cnt = Math.max(1, Math.min(20, Number(uiState.diceCount) || 1));
   const mod = Number(uiState.diceMod) || 0;
   const modSuffix = mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : "";
@@ -185,7 +188,7 @@ function renderDiceTab(container, snap) {
     </div>
 
     <div class="section-bar">
-      <span class="section-title">Історія кидків (${rolls.length})</span>
+      <span class="section-title">Історія кидків (${rolls.length - pairedHitIds.size})</span>
       ${
         isGM && rolls.length > 0
           ? `<button class="btn btn-xs btn-danger" id="dice-clear-btn">Очистити</button>`
@@ -198,11 +201,28 @@ function renderDiceTab(container, snap) {
         rolls.length === 0
           ? `<div class="empty-state">Кидків ще немає. Натисніть на кубик вище або клікніть по навичці/атаці в листі персонажа.</div>`
           : rolls
+              .filter((r) => !pairedHitIds.has(r.id))
               .map((r) => {
                 const time = new Date(r.timestamp || Date.now()).toLocaleTimeString("uk-UA", {
                   hour: "2-digit",
                   minute: "2-digit",
                 });
+                const hit = r.pairOf ? rollsById.get(r.pairOf) : null;
+                if (hit) {
+                  return `
+                  <div class="roll-item roll-attack ${hit.isCrit ? "is-crit" : ""} ${r.secret ? "is-secret" : ""}">
+                    <div class="roll-item-left">
+                      <div class="roll-label">${esc(hit.label)} ${r.secret ? '<span class="tag">Таємно</span>' : ""}</div>
+                      <div class="roll-meta">🎯 ${esc(hit.breakdown)} • 💥 ${esc(r.formula)} → ${esc(r.breakdown)}</div>
+                      <div class="roll-meta">${esc(r.roller)} • ${time}</div>
+                    </div>
+                    <div class="roll-pair">
+                      <span class="roll-pair-part" title="Влучання"><small>🎯</small><b class="${hit.isCrit ? "crit" : ""}">${hit.total}</b></span>
+                      <span class="roll-pair-part" title="Шкода"><small>💥</small><b>${r.total}</b></span>
+                    </div>
+                  </div>
+                `;
+                }
                 return `
                   <div class="roll-item ${r.isCrit ? "is-crit" : r.isFumble ? "is-fumble" : ""} ${r.secret ? "is-secret" : ""}">
                     <div class="roll-item-left">
@@ -286,6 +306,10 @@ async function openDiceWindow(corner = loadDiceCorner()) {
   const margin = 16;
   const right = corner.endsWith("r");
   const bottom = corner.startsWith("b");
+  // Owlbear's tool column on the right, its menus on top and its zoom/toolbar at the bottom stay uncovered
+  const RIGHT_TOOLS = 76;
+  const TOP_BAR = 72;
+  const BOTTOM_BAR = 72;
   const origin = { horizontal: right ? "RIGHT" : "LEFT", vertical: bottom ? "BOTTOM" : "TOP" };
   await OBR.popover.open({
     id: DICE_WINDOW_ID,
@@ -293,8 +317,7 @@ async function openDiceWindow(corner = loadDiceCorner()) {
     width: 340,
     height: 520,
     anchorReference: "POSITION",
-    // top: below Owlbear's own toolbar; bottom: above the edge of the screen
-    anchorPosition: { left: right ? vw - margin : margin + 56, top: bottom ? vh - margin : margin + 56 },
+    anchorPosition: { left: right ? vw - RIGHT_TOOLS : margin, top: bottom ? vh - BOTTOM_BAR : TOP_BAR },
     anchorOrigin: origin,
     transformOrigin: origin,
     disableClickAway: true,
@@ -306,6 +329,8 @@ function setupDiceWindowChrome() {
   document.body.classList.add("dice-view");
   const header = document.querySelector(".app-header");
   if (!header) return;
+  const brand = header.querySelector(".brand");
+  if (brand) brand.insertAdjacentHTML("beforeend", `<span class="dice-win-title">🎲 Кубики</span>`);
   const corner = loadDiceCorner();
   const bar = document.createElement("div");
   bar.className = "dice-win-actions";
@@ -433,6 +458,7 @@ function draw() {
   } else {
     renderDiceTab(main, snap);
   }
+  requestAnimationFrame(() => fitAllTextareas(main));
 }
 
 function extRelUrl(rel) {
@@ -624,6 +650,12 @@ async function boot() {
     showError(e.reason);
   });
   renderer = new SafeRenderer(document.getElementById("main-content"), draw, screenId);
+  const mainEl = document.getElementById("main-content");
+  mainEl.addEventListener("input", (e) => {
+    if (e.target.matches?.("textarea[data-autogrow]")) fitTextarea(e.target);
+  });
+  // A section opened by a click: its texts get their height now that they are visible
+  mainEl.addEventListener("toggle", (e) => fitAllTextareas(e.target), true);
   if (DICE_VIEW) return bootDiceWindow();
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -631,6 +663,11 @@ async function boot() {
       uiState.activeTab = btn.dataset.tab;
       render();
     });
+  });
+
+  document.getElementById("settings-close-btn")?.addEventListener("click", () => {
+    uiState.showSettings = false;
+    renderHeader(store.getSnapshot());
   });
 
   document.getElementById("bridge-pill")?.addEventListener("click", () => {

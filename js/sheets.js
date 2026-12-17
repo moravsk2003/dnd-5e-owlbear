@@ -29,6 +29,13 @@ import {
   uid,
 } from "./store.js";
 import { addSheetToCombat } from "./combat.js";
+import { fitTextarea } from "./editing.js";
+
+/** Colour of an HP badge: healthy, wounded, badly wounded, down. */
+export function hpClass(hp, maxHp) {
+  const pct = Number(maxHp) > 0 ? (Number(hp) || 0) / Number(maxHp) : 1;
+  return pct <= 0 ? "hp-down" : pct <= 0.25 ? "hp-low" : pct <= 0.6 ? "hp-mid" : "hp-ok";
+}
 
 function esc(str) {
   return String(str ?? "")
@@ -127,6 +134,18 @@ function getTokenPreviewSrc(kind, sheet) {
  * One attack: full-width name, then bonus and damage with their labels and the roll buttons.
  * f = names of the fields on this kind of sheet (heroes and NPCs store them differently).
  */
+/** Normal / advantage / disadvantage for the rolls made from this sheet. */
+function renderRollModes(mode) {
+  return `
+    <div class="btn-row roll-modes" title="Як кидати d20: звичайно, з перевагою (кращий з двох) чи перешкодою (гірший з двох)">
+      <span class="roll-modes-label">d20:</span>
+      <button class="btn btn-xs ${mode === "normal" ? "btn-gold" : ""}" data-mode="normal">Звич.</button>
+      <button class="btn btn-xs ${mode === "adv" ? "btn-gold" : ""}" data-mode="adv">Перев.</button>
+      <button class="btn btn-xs ${mode === "dis" ? "btn-gold" : ""}" data-mode="dis">Перешк.</button>
+    </div>
+  `;
+}
+
 function renderAttackBlock(idx, atk, f) {
   const bonus = Number(atk[f.bonus]) || 0;
   const damage = String(atk.damage || "").trim();
@@ -392,22 +411,7 @@ function lockSheet(container) {
   if (initBox) initBox.inert = true;
 }
 
-/** Long texts grow with their content (up to a limit) instead of hiding behind a tiny scrollbar. */
-const AUTOGROW_MAX = 420;
-function fitTextarea(ta) {
-  if (!ta.offsetParent) return; // hidden in a closed section: fitted when it opens
-  ta.style.height = "auto";
-  ta.style.height = `${Math.min(AUTOGROW_MAX, ta.scrollHeight + 2)}px`;
-}
-function wireAutoGrow(root) {
-  root.querySelectorAll("textarea[data-autogrow]").forEach((ta) => {
-    fitTextarea(ta);
-    ta.addEventListener("input", () => fitTextarea(ta));
-  });
-}
-
 function wireAccordionPersistence(container, uiState) {
-  requestAnimationFrame(() => wireAutoGrow(container));
   uiState.openSections = uiState.openSections || {
     skills: true,
     attacks: true,
@@ -456,7 +460,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
                     </div>
                   </div>
                   <div class="entity-stats">
-                    <span class="stat-pill hp-pill">${ICON_HEART} ${c.hp}/${c.maxHp}</span>
+                    <span class="stat-pill hp-pill ${hpClass(c.hp, c.maxHp)}">${ICON_HEART} ${c.hp}/${c.maxHp}</span>
                     <span class="stat-pill ac-pill">${ICON_SHIELD} ${c.ac}</span>
                     ${store.canEditCharacter(c) ? `<button class="btn btn-xs btn-gold" data-spawn-pc="${esc(c.id)}" title="Поставити токен на карту">${ICON_PIN}</button>` : ""}
                   </div>
@@ -530,17 +534,13 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
   container.innerHTML = `
     <div class="sheet-top">
       <button class="btn btn-sm" data-act="back">← Список</button>
-      <div class="btn-row">
-        <button class="btn btn-xs ${rollMode === "normal" ? "btn-gold" : ""}" data-mode="normal">Звич.</button>
-        <button class="btn btn-xs ${rollMode === "adv" ? "btn-gold" : ""}" data-mode="adv">Перев.</button>
-        <button class="btn btn-xs ${rollMode === "dis" ? "btn-gold" : ""}" data-mode="dis">Перешк.</button>
-      </div>
-      <div class="btn-row">
+      ${renderRollModes(rollMode)}
+      <div class="btn-row sheet-actions">
         <button class="btn btn-xs ${c.inspiration ? "btn-gold" : ""}" data-act="toggle-insp" title="Натхнення">${ICON_STAR} Натхн.</button>
         <button class="btn btn-xs btn-gold" data-act="spawn-token" title="Поставити токен на карту">${ICON_PIN} На карту</button>
         <button class="btn btn-xs" data-act="to-combat" title="Додати в трекер бою">${ICON_SWORD} У бій</button>
-        <button class="btn btn-xs ${c.tokenId ? "btn-linked" : ""}" data-act="link-token" title="${c.tokenId ? "Токен прив'язано (клік щоб переприв'язати)" : "Прив'язати до вибраного токена"}">${ICON_TARGET}</button>
-        <button class="btn btn-xs btn-danger" data-act="delete-pc" title="Видалити персонажа">${ICON_TRASH}</button>
+        <button class="btn btn-xs ${c.tokenId ? "btn-linked" : ""}" data-act="link-token" title="${c.tokenId ? "Токен прив'язано (клік щоб переприв'язати до вибраного на карті)" : "Прив'язати до токена, вибраного на карті"}">${ICON_TARGET} ${c.tokenId ? "Токен ✓" : "Токен"}</button>
+        <button class="btn btn-xs btn-danger sheet-delete" data-act="delete-pc" title="Видалити персонажа">${ICON_TRASH}</button>
       </div>
     </div>
 
@@ -601,7 +601,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
       <div class="mini-stat clickable" data-roll-init="1" title="Кинути ініціативу">
         <label>Ініц. ${ICON_DICE}</label>
         <div class="big-val">${fmtMod(initTotal)}</div>
-        <input class="input input-init-bonus center" type="number" data-k="initiativeBonus" value="${c.initiativeBonus || 0}" title="Додатковий бонус ініціативи (напр. риса Уважний +5)" />
+        <label class="init-bonus-wrap" title="Додатковий бонус ініціативи (напр. риса Уважний +5)"><span>бонус</span><input class="input input-init-bonus center" type="number" data-k="initiativeBonus" value="${c.initiativeBonus || 0}" /></label>
       </div>
     </div>
 
@@ -618,7 +618,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
       </div>
       ${
         Number(c.hp) > 0
-          ? `<button class="btn btn-xxs" data-act="toggle-ds" title="Рятунки від смерті">☠</button>`
+          ? `<button class="btn btn-xxs" data-act="toggle-ds" title="Показати рятівні кидки від смерті">☠ Смерть</button>`
           : ""
       }
     </div>
@@ -894,6 +894,8 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
     btn.addEventListener("click", () => store.changeCharacterHp(c.id, parseInt(btn.dataset.hp, 10)));
   });
 
+  // Clicking the "бонус" label must not roll initiative (the card around it does)
+  container.querySelector(".init-bonus-wrap")?.addEventListener("click", (e) => e.stopPropagation());
   container.querySelector('[data-k="initiativeBonus"]')?.addEventListener("click", (e) => {
     e.stopPropagation();
   });
@@ -1112,7 +1114,7 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
                     </div>
                   </div>
                   <div class="entity-stats">
-                    <span class="stat-pill hp-pill">${ICON_HEART} ${n.hp}/${n.maxHp}</span>
+                    <span class="stat-pill hp-pill ${hpClass(n.hp, n.maxHp)}">${ICON_HEART} ${n.hp}/${n.maxHp}</span>
                     <span class="stat-pill ac-pill">${ICON_SHIELD} ${n.ac}</span>
                     <button class="btn btn-xs btn-gold" data-spawn-npc="${esc(n.id)}" title="Поставити токен на карту">${ICON_PIN}</button>
                     <button class="btn btn-xs" data-quick-combat="${esc(n.id)}" title="Швидко додати в трекер бою">${ICON_SWORD}</button>
@@ -1201,12 +1203,13 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
         <input type="checkbox" id="npc-secret-cb" ${secretRoll ? "checked" : ""} />
         <span>Таємно</span>
       </label>
-      <div class="btn-row">
+      ${renderRollModes(uiState.rollMode || "normal")}
+      <div class="btn-row sheet-actions">
         <button class="btn btn-xs btn-gold" data-act="spawn-token" title="Поставити токен на карту">${ICON_PIN} На карту</button>
         <button class="btn btn-xs btn-primary" data-act="to-combat" title="Додати в бій">${ICON_SWORD} У бій</button>
-        <button class="btn btn-xs" data-act="dup-npc" title="Дублювати">${ICON_COPY}</button>
-        <button class="btn btn-xs ${n.tokenId ? "btn-linked" : ""}" data-act="link-token" title="${n.tokenId ? "Токен прив'язано" : "Прив'язати до токена"}">${ICON_TARGET}</button>
-        <button class="btn btn-xs btn-danger" data-act="delete-npc" title="Видалити">${ICON_TRASH}</button>
+        <button class="btn btn-xs" data-act="dup-npc" title="Створити копію цього NPC">${ICON_COPY} Копія</button>
+        <button class="btn btn-xs ${n.tokenId ? "btn-linked" : ""}" data-act="link-token" title="${n.tokenId ? "Токен прив'язано (клік щоб переприв'язати до вибраного на карті)" : "Прив'язати до токена, вибраного на карті"}">${ICON_TARGET} ${n.tokenId ? "Токен ✓" : "Токен"}</button>
+        <button class="btn btn-xs btn-danger sheet-delete" data-act="delete-npc" title="Видалити NPC">${ICON_TRASH}</button>
       </div>
     </div>
 
@@ -1350,6 +1353,13 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
   container.querySelector('[data-act="back"]')?.addEventListener("click", () => {
     uiState.selectedNpcId = null;
     callbacks.rerender();
+  });
+
+  container.querySelectorAll("[data-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      uiState.rollMode = btn.dataset.mode;
+      callbacks.rerender();
+    });
   });
 
   container.querySelector("#npc-secret-cb")?.addEventListener("change", (e) => {

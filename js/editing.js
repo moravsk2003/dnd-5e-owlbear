@@ -168,3 +168,14 @@ function fieldKey(el) {
   const row = el.parentElement?.closest("[data-entry-id], [data-atk-idx], [data-act-idx], [data-section]");
   return row ? `${JSON.stringify(row.dataset)}>${own}` : own;
 }
+
+/** Long texts grow with their content: one scrollbar (the page), not a tiny one inside the field. */
+export function fitTextarea(ta) {
+  if (!ta?.offsetParent) return; // hidden (closed section): fitted when shown
+  ta.style.height = "auto";
+  ta.style.height = `${ta.scrollHeight + 2}px`;
+}
+
+export function fitAllTextareas(root) {
+  root?.querySelectorAll("textarea[data-autogrow]").forEach(fitTextarea);
+}

@@ -399,6 +399,7 @@ function packRoll(r) {
   };
   if (r.isCrit) packed.isCrit = true;
   if (r.isFumble) packed.isFumble = true;
+  if (r.pairOf) packed.pairOf = r.pairOf;
   return packed;
 }
 

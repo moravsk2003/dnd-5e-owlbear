@@ -173,5 +173,6 @@ export function rollAttack({ name, bonus, damage, mode = "normal", roller, label
   });
   // The toast shows both numbers together
   dmg.attackOf = { total: hit.total, breakdown: hit.breakdown, isCrit: hit.isCrit, isFumble: hit.isFumble, mode: hit.mode };
+  dmg.pairOf = hit.id; // the history shows the hit and its damage as one card
   return { hit, dmg };
 }
