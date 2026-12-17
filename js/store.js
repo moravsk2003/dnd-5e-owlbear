@@ -400,6 +400,12 @@ function packRoll(r) {
   if (r.isCrit) packed.isCrit = true;
   if (r.isFumble) packed.isFumble = true;
   if (r.pairOf) packed.pairOf = r.pairOf;
+  if (r.kind === "card") {
+    // A shown card: the room keeps a short copy (the full text went out live)
+    const text = String(r.text || "");
+    packed.kind = "card";
+    packed.text = text.length > 280 ? `${text.slice(0, 280)}…` : text;
+  }
   return packed;
 }
 
@@ -1325,6 +1331,23 @@ class HubStore {
   }
 
   /** Shows an NPC's line to everybody in the room, the GM included. */
+  /** Shows one card of a sheet (a spell, a feature) to everyone; it stays in the roll history. */
+  async shareCard({ from, title, text }) {
+    const body = String(text || "").trim();
+    if (!body) return null;
+    return this.recordRoll({
+      id: uid("card"),
+      kind: "card",
+      timestamp: Date.now(),
+      roller: String(from || "").slice(0, 80),
+      label: String(title || "Опис").slice(0, 120),
+      text: body.slice(0, 2000),
+      formula: "",
+      total: "",
+      breakdown: "",
+    });
+  }
+
   async sayToRoom(name, text) {
     const clean = String(text || "").trim();
     if (!clean) return { shown: false };

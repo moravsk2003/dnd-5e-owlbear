@@ -66,6 +66,18 @@ function showRollToast(roll) {
       : "";
   const secretTag = roll.secret ? `<span class="badge">Таємно</span>` : "";
 
+  if (roll.kind === "card") {
+    el.innerHTML = `
+      <div class="toast-head">
+        <strong>📜 ${esc(roll.label)}</strong>
+        <span class="toast-detail">${esc(roll.roller)}</span>
+      </div>
+      <div class="toast-card-text">${esc(roll.text)}</div>
+    `;
+    showToast(el, 10000);
+    return;
+  }
+
   const atk = roll.attackOf; // damage rolled together with its hit: show both numbers
   if (atk) {
     const hitBadge = atk.isCrit ? `<span class="badge badge-green">КРИТ 20!</span>` : "";
@@ -207,6 +219,17 @@ function renderDiceTab(container, snap) {
                   hour: "2-digit",
                   minute: "2-digit",
                 });
+                if (r.kind === "card") {
+                  return `
+                  <div class="roll-item roll-card">
+                    <div class="roll-item-left">
+                      <div class="roll-label">📜 ${esc(r.label)}</div>
+                      <div class="roll-card-text">${esc(r.text)}</div>
+                      <div class="roll-meta">${esc(r.roller)} • ${time}</div>
+                    </div>
+                  </div>
+                `;
+                }
                 const hit = r.pairOf ? rollsById.get(r.pairOf) : null;
                 if (hit) {
                   return `

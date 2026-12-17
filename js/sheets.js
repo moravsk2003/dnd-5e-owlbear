@@ -30,6 +30,7 @@ import {
 } from "./store.js";
 import { addSheetToCombat } from "./combat.js";
 import { fitTextarea } from "./editing.js";
+import { renderTextBlock, wireTextBlocks } from "./text-cards.js";
 
 /** Colour of an HP badge: healthy, wounded, badly wounded, down. */
 export function hpClass(hp, maxHp) {
@@ -754,7 +755,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
           .join("")}
       </div>
       <div class="sub-label">Заклинання</div>
-      <textarea class="textarea text-long" rows="4" data-autogrow data-k="spells" placeholder="Заговори та підготовлені заклинання...">${esc(c.spells)}</textarea>
+      ${renderTextBlock({ key: `pc:${c.id}:spells`, field: "spells", text: c.spells, uiState, rows: 4, placeholder: "Заговори та підготовлені заклинання..." })}
       <button class="btn btn-sm btn-success long-rest-btn" data-act="long-rest" title="Відновлює ХП, усі комірки та половину кісток хітів">🌙 Довгий відпочинок</button>
     </details>
 
@@ -769,7 +770,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
       <div class="sub-label">Спорядження</div>
       <textarea class="textarea text-long" rows="3" data-autogrow data-k="inventory" placeholder="Спорядження, зілля, артефакти...">${esc(c.inventory)}</textarea>
       <div class="sub-label">Особливості, передісторія, нотатки</div>
-      <textarea class="textarea text-long" rows="3" data-autogrow data-k="notes" placeholder="Особливості класу, передісторія, нотатки...">${esc(c.notes)}</textarea>
+      ${renderTextBlock({ key: `pc:${c.id}:notes`, field: "notes", text: c.notes, uiState, placeholder: "Особливості класу, передісторія, нотатки..." })}
     </details>
   `;
 
@@ -779,6 +780,13 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
   const saveChar = (patch) => store.patchCharacter(c.id, patch);
   // The screen may be a moment behind the data, so rolls use the current numbers
   const live = () => store.getSnapshot().characters[c.id] || c;
+  wireTextBlocks(container, {
+    uiState,
+    rerender: callbacks.rerender,
+    getText: (field) => String(live()[field] || ""),
+    save: saveChar,
+    from: () => live().name || "Герой",
+  });
 
   container.querySelector('[data-act="claim-pc"]')?.addEventListener("click", () => store.claimCharacter(c.id));
   container.querySelector('[data-act="release-pc"]')?.addEventListener("click", () => store.releaseCharacter(c.id));
@@ -1290,7 +1298,7 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
 
     <div class="card">
       <label class="field"><span>Спасброски / Навички</span><input class="input" data-k="skillsText" value="${esc(n.skillsText)}" placeholder="Скритність +6, Сприйняття +3" /></label>
-      <label class="field" style="margin-top:6px"><span>Особливості (Traits)</span><textarea class="textarea text-long" rows="3" data-autogrow data-k="traits">${esc(n.traits)}</textarea></label>
+      <div class="field" style="margin-top:6px"><span>Особливості (Traits)</span>${renderTextBlock({ key: `npc:${n.id}:traits`, field: "traits", text: n.traits, uiState, placeholder: "• Нюх: перевага на Сприйняття за запахом..." })}</div>
       <label class="field" style="margin-top:6px"><span>Таємні нотатки ГМ</span><textarea class="textarea text-long" rows="3" data-autogrow data-k="notes">${esc(n.notes)}</textarea></label>
     </div>
 
@@ -1343,6 +1351,13 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
   wireAccordionPersistence(container, uiState);
   const saveNpc = (patch) => store.patchNpc(n.id, patch);
   const live = () => store.getSnapshot().npcs[n.id] || n;
+  wireTextBlocks(container, {
+    uiState,
+    rerender: callbacks.rerender,
+    getText: (field) => String(live()[field] || ""),
+    save: saveNpc,
+    from: () => live().name || "NPC",
+  });
 
   wireTokenPicker(container, "npc", n, saveNpc, callbacks.rerender);
 
