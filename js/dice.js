@@ -146,3 +146,32 @@ export function rollFormula(rawFormula, options = {}) {
     isFumble,
   };
 }
+
+/** A critical hit rolls every damage die twice: 1d8+3 -> 2d8+3, 2d6+1d4 -> 4d6+2d4. */
+export function doubleDamageDice(formula) {
+  return String(formula || "").replace(/(\d*)\s*[dд]\s*(\d+)/gi, (_, count, sides) => `${(Number(count) || 1) * 2}d${sides}`);
+}
+
+/**
+ * One click on an attack: the hit roll (with advantage/disadvantage: two d20, the better/worse counts)
+ * and, unless it is a natural 1, the damage (dice doubled on a natural 20).
+ */
+export function rollAttack({ name, bonus, damage, mode = "normal", roller, labelPrefix = "", secret = false }) {
+  const b = Number(bonus) || 0;
+  const hit = rollFormula(`1d20${b > 0 ? `+${b}` : b < 0 ? `${b}` : ""}`, {
+    label: `${labelPrefix}Атака: ${name}`,
+    roller,
+    mode,
+    secret,
+  });
+  const dmgFormula = String(damage || "").trim();
+  if (!dmgFormula || dmgFormula === "0" || hit.isFumble) return { hit, dmg: null };
+  const dmg = rollFormula(hit.isCrit ? doubleDamageDice(dmgFormula) : dmgFormula, {
+    label: `${labelPrefix}Шкода${hit.isCrit ? " (КРИТ!)" : ""}: ${name}`,
+    roller,
+    secret,
+  });
+  // The toast shows both numbers together
+  dmg.attackOf = { total: hit.total, breakdown: hit.breakdown, isCrit: hit.isCrit, isFumble: hit.isFumble, mode: hit.mode };
+  return { hit, dmg };
+}

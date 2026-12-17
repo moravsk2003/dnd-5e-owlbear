@@ -1,6 +1,6 @@
 import OBR, { buildImage } from "./obr-sdk.js";
 import { defaultTokenUrl } from "./scene-images.js";
-import { rollFormula } from "./dice.js";
+import { rollFormula, rollAttack } from "./dice.js";
 import { bridge } from "./bridge.js";
 import { syncTokenHpBar } from "./token-bars.js";
 import {
@@ -122,6 +122,45 @@ function getTokenPreviewSrc(kind, sheet) {
   }
   return null;
 }
+
+/**
+ * One attack: full-width name, then bonus and damage with their labels and the roll buttons.
+ * f = names of the fields on this kind of sheet (heroes and NPCs store them differently).
+ */
+function renderAttackBlock(idx, atk, f) {
+  const bonus = Number(atk[f.bonus]) || 0;
+  const damage = String(atk.damage || "").trim();
+  const hasDmg = damage !== "" && damage !== "0";
+  return `
+    <div class="action-block atk-block" ${f.idxAttr}="${idx}">
+      <div class="atk-line">
+        <input class="input atk-name" ${f.attr}="name" value="${esc(atk.name)}" placeholder="${f.namePh}" />
+        <button class="btn btn-xs btn-danger atk-del" ${f.delAttr}="${idx}" title="Видалити">×</button>
+      </div>
+      <div class="atk-line atk-line-2">
+        <label class="atk-mini"><span>Влуч.</span><input class="input input-xxs center" type="number" ${f.attr}="${f.bonus}" value="${bonus}" /></label>
+        <label class="atk-mini"><span>Шкода</span><input class="input atk-dmg-input" ${f.attr}="damage" value="${esc(atk.damage)}" placeholder="1d8+2" /></label>
+        <div class="atk-rolls">
+          <button class="btn btn-xs btn-gold atk-main" ${f.rollAttr}="${idx}" title="Кинути влучання${hasDmg ? " і шкоду" : ""} (з перевагою/перешкодою, якщо вона обрана)">⚔ ${fmtMod(bonus)}${hasDmg ? ` · ${esc(damage)}` : ""}</button>
+          <button class="btn btn-xs" ${f.hitAttr}="${idx}" title="Лише влучання">${ICON_TARGET}</button>
+          ${hasDmg ? `<button class="btn btn-xs" ${f.dmgAttr}="${idx}" title="Лише шкода: ${esc(damage)}">💥</button>` : ""}
+        </div>
+      </div>
+      <input class="input input-note" ${f.attr}="${f.note}" value="${esc(atk[f.note] || "")}" placeholder="${f.notePh}" />
+    </div>
+  `;
+}
+
+const PC_ATTACK_FIELDS = {
+  idxAttr: "data-atk-idx", attr: "data-atk-field", bonus: "bonus", note: "type",
+  delAttr: "data-atk-del", rollAttr: "data-atk-roll", hitAttr: "data-atk-hit", dmgAttr: "data-atk-dmg",
+  namePh: "Зброя або заклинання", notePh: "Тип шкоди / властивість (напр. рублячий, фехтувальна)...",
+};
+const NPC_ACTION_FIELDS = {
+  idxAttr: "data-act-idx", attr: "data-af", bonus: "hit", note: "note",
+  delAttr: "data-npc-del", rollAttr: "data-npc-roll", hitAttr: "data-npc-hit", dmgAttr: "data-npc-dmg",
+  namePh: "Дія", notePh: "Примітка / ефект (напр. СЛ 11 Сили або збитий з ніг)...",
+};
 
 function renderAvatar(kind, sheet, large = false) {
   const src = getTokenPreviewSrc(kind, sheet);
@@ -353,7 +392,22 @@ function lockSheet(container) {
   if (initBox) initBox.inert = true;
 }
 
+/** Long texts grow with their content (up to a limit) instead of hiding behind a tiny scrollbar. */
+const AUTOGROW_MAX = 420;
+function fitTextarea(ta) {
+  if (!ta.offsetParent) return; // hidden in a closed section: fitted when it opens
+  ta.style.height = "auto";
+  ta.style.height = `${Math.min(AUTOGROW_MAX, ta.scrollHeight + 2)}px`;
+}
+function wireAutoGrow(root) {
+  root.querySelectorAll("textarea[data-autogrow]").forEach((ta) => {
+    fitTextarea(ta);
+    ta.addEventListener("input", () => fitTextarea(ta));
+  });
+}
+
 function wireAccordionPersistence(container, uiState) {
+  requestAnimationFrame(() => wireAutoGrow(container));
   uiState.openSections = uiState.openSections || {
     skills: true,
     attacks: true,
@@ -363,6 +417,7 @@ function wireAccordionPersistence(container, uiState) {
   container.querySelectorAll("details[data-section]").forEach((det) => {
     det.addEventListener("toggle", () => {
       uiState.openSections[det.dataset.section] = det.open;
+      if (det.open) det.querySelectorAll("textarea[data-autogrow]").forEach(fitTextarea);
     });
   });
 }
@@ -657,35 +712,8 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
 
     <details class="card accordion" data-section="attacks" ${openSec.attacks ? "open" : ""}>
       <summary>Атаки та Зброя</summary>
-      ${
-        (c.attacks || []).length > 0
-          ? `<div class="atk-headers">
-              <span>Назва атаки</span>
-              <span class="w-xxs">Влуч.</span>
-              <span class="w-xs">Шкода</span>
-              <span>Кидки</span>
-            </div>`
-          : ""
-      }
       <div class="attacks-list">
-        ${(c.attacks || [])
-          .map((atk, idx) => {
-            const hasDmg = atk.damage && String(atk.damage).trim() !== "" && String(atk.damage).trim() !== "0";
-            return `
-          <div class="action-block" data-atk-idx="${idx}">
-            <div class="attack-row">
-              <input class="input input-sm" data-atk-field="name" value="${esc(atk.name)}" placeholder="Зброя" />
-              <input class="input input-xxs center" type="number" data-atk-field="bonus" value="${atk.bonus}" title="Бонус атаки" />
-              <input class="input input-xs" data-atk-field="damage" value="${esc(atk.damage)}" placeholder="1d8+2" title="Формула шкоди" />
-              <button class="btn btn-xs btn-primary" data-atk-hit="${idx}" title="Кидок влучання">${ICON_TARGET} ${fmtMod(Number(atk.bonus) || 0)}</button>
-              ${hasDmg ? `<button class="btn btn-xs btn-gold" data-atk-dmg="${idx}" title="Кидок шкоди: ${esc(atk.damage)}">💥 ${esc(atk.damage)}</button>` : ""}
-              <button class="btn btn-xs btn-danger" data-atk-del="${idx}" title="Видалити">×</button>
-            </div>
-            <input class="input input-note" data-atk-field="type" value="${esc(atk.type || "")}" placeholder="Тип шкоди / властивість (напр. рублячий, фехтувальна)..." />
-          </div>
-        `;
-          })
-          .join("")}
+        ${(c.attacks || []).map((atk, idx) => renderAttackBlock(idx, atk, PC_ATTACK_FIELDS)).join("")}
       </div>
       <button class="btn btn-xs" style="margin-top:6px" data-act="add-atk">+ Додати атаку</button>
     </details>
@@ -704,37 +732,44 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
         <div class="sub-pill"><span>СЛ:</span><b>${spellDc}</b></div>
         <button class="btn btn-xs btn-primary" data-act="roll-spell-atk" title="Кинути атаку заклинанням">${ICON_TARGET} Атака ${fmtMod(spellAtk)}</button>
       </div>
-      <div class="slots-grid">
+      <div class="sub-label">Комірки заклинань <span class="muted">(число: скільки всього; квадратик: клік витрачає / повертає)</span></div>
+      <div class="slots-cells">
         ${[1, 2, 3, 4, 5, 6, 7, 8, 9]
           .map((lvl) => {
             const sl = c.spellSlots?.[lvl] || { max: 0, used: 0 };
             const pips = Array.from({ length: sl.max }, (_, i) => {
               const isUsed = i < sl.used;
-              return `<button class="slot-pip ${isUsed ? "used" : ""}" data-slot-lvl="${lvl}" data-slot-i="${i}"></button>`;
+              return `<button class="slot-pip ${isUsed ? "used" : ""}" data-slot-lvl="${lvl}" data-slot-i="${i}" title="${isUsed ? "Витрачено: клік повертає" : "Вільно: клік витрачає"}"></button>`;
             }).join("");
             return `
-              <div class="slot-row">
-                <span class="slot-lvl">${lvl} р.</span>
-                <input class="input input-xxs center" type="number" min="0" max="9" data-slot-max="${lvl}" value="${sl.max}" title="Максимум комірок ${lvl} рівня" />
-                <div class="slot-pips">${pips || '<span class="muted">—</span>'}</div>
+              <div class="slot-cell ${sl.max > 0 ? "" : "is-empty"}">
+                <div class="slot-cell-top">
+                  <span class="slot-lvl">${lvl} р.</span>
+                  <input class="input slot-max" type="number" min="0" max="9" data-slot-max="${lvl}" value="${sl.max}" title="Скільки комірок ${lvl} рівня" />
+                </div>
+                ${sl.max > 0 ? `<div class="slot-pips">${pips}</div><div class="slot-left">вільно ${sl.max - Math.min(sl.used, sl.max)} з ${sl.max}</div>` : ""}
               </div>
             `;
           })
           .join("")}
       </div>
-      <textarea class="textarea" rows="3" data-k="spells" placeholder="Заговори та підготовлені заклинання...">${esc(c.spells)}</textarea>
-      <button class="btn btn-xs btn-success" style="margin-top:6px" data-act="long-rest">🌙 Довгий відпочинок (відновити ХП, комірки та ½ кісток хітів)</button>
+      <div class="sub-label">Заклинання</div>
+      <textarea class="textarea text-long" rows="4" data-autogrow data-k="spells" placeholder="Заговори та підготовлені заклинання...">${esc(c.spells)}</textarea>
+      <button class="btn btn-sm btn-success long-rest-btn" data-act="long-rest" title="Відновлює ХП, усі комірки та половину кісток хітів">🌙 Довгий відпочинок</button>
     </details>
 
     <details class="card accordion" data-section="inventory" ${openSec.inventory ? "open" : ""}>
       <summary>Інвентар, Монети та Нотатки</summary>
+      <div class="sub-label">Монети</div>
       <div class="coins-row">
-        <label class="field"><span>ЗМ</span><input class="input center" type="number" data-coin="gp" value="${c.coins?.gp || 0}" /></label>
-        <label class="field"><span>СМ</span><input class="input center" type="number" data-coin="sp" value="${c.coins?.sp || 0}" /></label>
-        <label class="field"><span>ММ</span><input class="input center" type="number" data-coin="cp" value="${c.coins?.cp || 0}" /></label>
+        <label class="coin coin-gp" title="Золоті монети"><span class="coin-dot"></span><span>ЗМ</span><input class="input center" type="number" data-coin="gp" value="${c.coins?.gp || 0}" /></label>
+        <label class="coin coin-sp" title="Срібні монети"><span class="coin-dot"></span><span>СМ</span><input class="input center" type="number" data-coin="sp" value="${c.coins?.sp || 0}" /></label>
+        <label class="coin coin-cp" title="Мідні монети"><span class="coin-dot"></span><span>ММ</span><input class="input center" type="number" data-coin="cp" value="${c.coins?.cp || 0}" /></label>
       </div>
-      <textarea class="textarea" rows="3" data-k="inventory" placeholder="Спорядження, зілля, артефакти...">${esc(c.inventory)}</textarea>
-      <textarea class="textarea" rows="3" style="margin-top:6px" data-k="notes" placeholder="Особливості класу, передісторія, нотатки...">${esc(c.notes)}</textarea>
+      <div class="sub-label">Спорядження</div>
+      <textarea class="textarea text-long" rows="3" data-autogrow data-k="inventory" placeholder="Спорядження, зілля, артефакти...">${esc(c.inventory)}</textarea>
+      <div class="sub-label">Особливості, передісторія, нотатки</div>
+      <textarea class="textarea text-long" rows="3" data-autogrow data-k="notes" placeholder="Особливості класу, передісторія, нотатки...">${esc(c.notes)}</textarea>
     </details>
   `;
 
@@ -928,6 +963,20 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
         const value = f === "bonus" ? parseInt(input.value, 10) || 0 : input.value;
         saveChar((cur) => ({ attacks: cur.attacks.map((atk, i) => (i === idx ? { ...atk, [f]: value } : atk)) }));
       });
+    });
+  });
+
+  container.querySelectorAll("[data-atk-roll]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cur = live();
+      const atk = cur.attacks[parseInt(btn.dataset.atkRoll, 10)];
+      if (!atk) return;
+      const { hit, dmg } = rollAttack({
+        name: atk.name, bonus: atk.bonus, damage: atk.damage,
+        mode: uiState.rollMode || "normal", roller: cur.name || snap.playerName, labelPrefix: `${cur.name}: `,
+      });
+      await store.recordRoll(hit);
+      if (dmg) await store.recordRoll(dmg);
     });
   });
 
@@ -1230,43 +1279,16 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
 
     <div class="card">
       <div class="section-subtitle">Дії та Атаки</div>
-      ${
-        (n.actions || []).length > 0
-          ? `<div class="atk-headers">
-              <span>Назва дії</span>
-              <span class="w-xxs">Влуч.</span>
-              <span class="w-xs">Шкода</span>
-              <span>Кидки</span>
-            </div>`
-          : ""
-      }
       <div class="attacks-list">
-        ${(n.actions || [])
-          .map((act, idx) => {
-            const hasDmg = act.damage && String(act.damage).trim() !== "" && String(act.damage).trim() !== "0";
-            return `
-          <div class="action-block" data-act-idx="${idx}">
-            <div class="attack-row">
-              <input class="input input-sm" data-af="name" value="${esc(act.name)}" placeholder="Дія" />
-              <input class="input input-xxs center" type="number" data-af="hit" value="${act.hit}" title="Бонус влучання" />
-              <input class="input input-xs" data-af="damage" value="${esc(act.damage)}" placeholder="1d6+2" title="Формула шкоди (0 якщо без шкоди)" />
-              <button class="btn btn-xs btn-primary" data-npc-hit="${idx}">${ICON_TARGET} ${fmtMod(Number(act.hit) || 0)}</button>
-              ${hasDmg ? `<button class="btn btn-xs btn-gold" data-npc-dmg="${idx}" title="Шкода: ${esc(act.damage)}">💥 ${esc(act.damage)}</button>` : ""}
-              <button class="btn btn-xs btn-danger" data-npc-del="${idx}">×</button>
-            </div>
-            <input class="input input-note" data-af="note" value="${esc(act.note || "")}" placeholder="Примітка / ефект (напр. СЛ 11 Сили або збитий з ніг)..." />
-          </div>
-        `;
-          })
-          .join("")}
+        ${(n.actions || []).map((act, idx) => renderAttackBlock(idx, act, NPC_ACTION_FIELDS)).join("")}
       </div>
       <button class="btn btn-xs" style="margin-top:6px" data-act="add-npc-action">+ Додати дію</button>
     </div>
 
     <div class="card">
       <label class="field"><span>Спасброски / Навички</span><input class="input" data-k="skillsText" value="${esc(n.skillsText)}" placeholder="Скритність +6, Сприйняття +3" /></label>
-      <label class="field" style="margin-top:6px"><span>Особливості (Traits)</span><textarea class="textarea" rows="3" data-k="traits">${esc(n.traits)}</textarea></label>
-      <label class="field" style="margin-top:6px"><span>Таємні нотатки ГМ</span><textarea class="textarea" rows="3" data-k="notes">${esc(n.notes)}</textarea></label>
+      <label class="field" style="margin-top:6px"><span>Особливості (Traits)</span><textarea class="textarea text-long" rows="3" data-autogrow data-k="traits">${esc(n.traits)}</textarea></label>
+      <label class="field" style="margin-top:6px"><span>Таємні нотатки ГМ</span><textarea class="textarea text-long" rows="3" data-autogrow data-k="notes">${esc(n.notes)}</textarea></label>
     </div>
 
     <details class="card accordion" data-section="npcAiChat" ${openSec.npcAiChat ? "open" : ""}>
@@ -1397,6 +1419,21 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
         const value = f === "hit" ? parseInt(input.value, 10) || 0 : input.value;
         saveNpc((cur) => ({ actions: cur.actions.map((act, i) => (i === idx ? { ...act, [f]: value } : act)) }));
       });
+    });
+  });
+
+  container.querySelectorAll("[data-npc-roll]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cur = live();
+      const act = cur.actions[parseInt(btn.dataset.npcRoll, 10)];
+      if (!act) return;
+      const { hit, dmg } = rollAttack({
+        name: act.name, bonus: act.hit, damage: act.damage,
+        mode: uiState.rollMode || "normal", roller: cur.name, labelPrefix: `${cur.name}: `,
+        secret: Boolean(uiState.npcSecretRoll),
+      });
+      await store.recordRoll(hit);
+      if (dmg) await store.recordRoll(dmg);
     });
   });
 

@@ -1669,3 +1669,200 @@ body.dice-view .resize-grip {
   align-items: center;
   gap: 3px;
 }
+
+/* Attacks: full-width name, labelled bonus and damage, one button rolls hit + damage */
+.atk-block {
+  gap: 5px;
+  padding: 6px 0;
+}
+.atk-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.atk-line-2 {
+  flex-wrap: wrap;
+  row-gap: 5px;
+}
+.atk-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+.atk-del {
+  flex: 0 0 auto;
+}
+.atk-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.atk-mini .input-xxs {
+  width: 46px;
+}
+.atk-dmg-input {
+  width: 92px;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+.atk-rolls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.atk-main {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Toast for an attack: hit and damage side by side */
+.toast-attack {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.toast-part {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.toast-k {
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+/* Narrow window: keep the header on one line */
+.brand-title,
+.bridge-pill,
+.auto-pill {
+  white-space: nowrap;
+}
+@media (max-width: 420px) {
+  .brand-title {
+    display: none;
+  }
+  .app-header {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .header-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .bridge-pill,
+  .auto-pill {
+    padding: 3px 7px;
+    font-size: 10px;
+  }
+}
+
+/* Sheet sections: labelled fields, compact spell slots, coins, growing texts */
+.sub-label {
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin: 10px 0 4px;
+}
+.sub-label .muted {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.slots-cells {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.slot-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+}
+.slot-cell.is-empty {
+  opacity: 0.5;
+}
+.slot-cell.is-empty:hover,
+.slot-cell.is-empty:focus-within {
+  opacity: 1;
+}
+.slot-cell-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.slot-cell .slot-lvl {
+  width: auto;
+  font-weight: 700;
+  color: var(--text);
+}
+.slot-max {
+  width: 40px;
+  padding: 2px 4px;
+  font-size: 11px;
+}
+.slot-cell .slot-pips {
+  gap: 3px;
+}
+.slot-left {
+  font-size: 10px;
+  color: var(--muted);
+}
+.long-rest-btn {
+  width: 100%;
+  margin-top: 8px;
+}
+.coins-row {
+  margin-bottom: 0;
+}
+.coin {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.coin .input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 4px;
+  border: none;
+  background: transparent;
+}
+.coin-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.coin-gp .coin-dot { background: #e6c04a; }
+.coin-sp .coin-dot { background: #c3c8d4; }
+.coin-cp .coin-dot { background: #c07a45; }
+.text-long {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  line-height: 1.45;
+}
+/* Dark scrollbars instead of the bright default ones */
+.textarea,
+.main-content {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}

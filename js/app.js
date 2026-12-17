@@ -66,6 +66,24 @@ function showRollToast(roll) {
       : "";
   const secretTag = roll.secret ? `<span class="badge">Таємно</span>` : "";
 
+  const atk = roll.attackOf; // damage rolled together with its hit: show both numbers
+  if (atk) {
+    const hitBadge = atk.isCrit ? `<span class="badge badge-green">КРИТ 20!</span>` : "";
+    const modeTag = atk.mode === "adv" ? " (перевага)" : atk.mode === "dis" ? " (перешкода)" : "";
+    el.innerHTML = `
+      <div class="toast-head">
+        <strong>${esc(roll.label.replace(/Шкода( \(КРИТ!\))?: /, "Атака: "))}</strong>
+        <span>${hitBadge} ${secretTag}</span>
+      </div>
+      <div class="toast-body toast-attack">
+        <span class="toast-part"><span class="toast-k">🎯 Влучання</span><span class="toast-total ${atk.isCrit ? "crit" : ""}">${atk.total}</span><span class="toast-detail">${esc(atk.breakdown)}${modeTag}</span></span>
+        <span class="toast-part"><span class="toast-k">💥 Шкода</span><span class="toast-total">${roll.total}</span><span class="toast-detail">${esc(roll.formula)} → ${esc(roll.breakdown)}</span></span>
+      </div>
+    `;
+    showToast(el, 6500);
+    return;
+  }
+
   el.innerHTML = `
     <div class="toast-head">
       <strong>${esc(roll.label)}</strong>
