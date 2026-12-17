@@ -9,6 +9,11 @@ import { SafeRenderer } from "./editing.js";
 import { autoCombat } from "./auto-combat.js";
 import { setupWindowResize } from "./window-size.js";
 import { repairBrokenTokenImages } from "./scene-images.js";
+
+// index.html?view=dice is the separate dice window
+const DICE_VIEW = new URLSearchParams(window.location.search).get("view") === "dice";
+const DICE_WINDOW_ID = `${NS}/dice-window`;
+const DICE_CORNER_KEY = "ua_dnd_hub_dice_corner_v1";
 import {
   syncBarsAfterHpChange,
   isTokenBarsEnabled,
@@ -18,7 +23,7 @@ import {
 } from "./token-bars.js";
 
 const uiState = {
-  activeTab: "characters", // "characters" | "npcs" | "combat" | "dice"
+  activeTab: DICE_VIEW ? "dice" : "characters", // "characters" | "npcs" | "combat" | "dice"
   selectedCharId: null,
   selectedNpcId: null,
   npcSearch: "",
@@ -110,7 +115,16 @@ function renderDiceTab(container, snap) {
     await store.recordRoll(res);
   };
 
+  const canPopOut = !DICE_VIEW && OBR.isAvailable && Boolean(OBR.popover?.open);
   container.innerHTML = `
+    ${
+      canPopOut
+        ? `<div class="section-bar" style="margin-top:0">
+            <span class="muted" style="font-size:11px">Кубики завжди під рукою, поверх карти:</span>
+            <button class="btn btn-xs btn-gold" id="dice-popout-btn">🗗 Окреме вікно</button>
+          </div>`
+        : ""
+    }
     <div class="card">
       <div class="dice-modes">
         <button class="btn btn-xs ${uiState.rollMode === "normal" ? "btn-gold" : ""}" data-dmode="normal">Звичайний</button>
@@ -228,6 +242,76 @@ function renderDiceTab(container, snap) {
     if (e.key === "Enter") runCustom();
   });
   container.querySelector("#dice-clear-btn")?.addEventListener("click", () => store.clearRolls());
+  container.querySelector("#dice-popout-btn")?.addEventListener("click", () => openDiceWindow());
+}
+
+function loadDiceCorner() {
+  try {
+    const c = localStorage.getItem(DICE_CORNER_KEY);
+    return ["tl", "tr", "bl", "br"].includes(c) ? c : "br";
+  } catch {
+    return "br";
+  }
+}
+
+/**
+ * Opens the dice in their own small window over the map. Owlbear cannot move an open
+ * window, so it is placed in one of the screen corners (chosen with the arrows in it).
+ */
+async function openDiceWindow(corner = loadDiceCorner()) {
+  try {
+    localStorage.setItem(DICE_CORNER_KEY, corner);
+  } catch {
+    // ignore
+  }
+  const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
+  const margin = 16;
+  const right = corner.endsWith("r");
+  const bottom = corner.startsWith("b");
+  const origin = { horizontal: right ? "RIGHT" : "LEFT", vertical: bottom ? "BOTTOM" : "TOP" };
+  await OBR.popover.open({
+    id: DICE_WINDOW_ID,
+    url: extRelUrl("./index.html?view=dice"),
+    width: 340,
+    height: 520,
+    anchorReference: "POSITION",
+    // top: below Owlbear's own toolbar; bottom: above the edge of the screen
+    anchorPosition: { left: right ? vw - margin : margin + 56, top: bottom ? vh - margin : margin + 56 },
+    anchorOrigin: origin,
+    transformOrigin: origin,
+    disableClickAway: true,
+    marginThreshold: margin,
+  });
+}
+
+function setupDiceWindowChrome() {
+  document.body.classList.add("dice-view");
+  const header = document.querySelector(".app-header");
+  if (!header) return;
+  const corner = loadDiceCorner();
+  const bar = document.createElement("div");
+  bar.className = "dice-win-actions";
+  bar.innerHTML = `
+    ${[
+      ["tl", "↖", "У лівий верхній кут"],
+      ["tr", "↗", "У правий верхній кут"],
+      ["bl", "↙", "У лівий нижній кут"],
+      ["br", "↘", "У правий нижній кут"],
+    ]
+      .map(
+        ([c, icon, title]) =>
+          `<button class="btn btn-xxs ${c === corner ? "btn-gold" : ""}" data-corner="${c}" title="${title}">${icon}</button>`
+      )
+      .join("")}
+    <button class="btn btn-xxs btn-danger" data-act="close-dice-window" title="Закрити вікно кубиків">×</button>
+  `;
+  header.appendChild(bar);
+  bar.querySelectorAll("[data-corner]").forEach((btn) =>
+    btn.addEventListener("click", () => openDiceWindow(btn.dataset.corner))
+  );
+  bar.querySelector('[data-act="close-dice-window"]').addEventListener("click", () =>
+    OBR.popover.close(DICE_WINDOW_ID)
+  );
 }
 
 function renderHeader(snap) {
@@ -522,6 +606,7 @@ async function boot() {
     showError(e.reason);
   });
   renderer = new SafeRenderer(document.getElementById("main-content"), draw, screenId);
+  if (DICE_VIEW) return bootDiceWindow();
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -804,6 +889,16 @@ async function boot() {
     if (uiState.activeTab === "combat") renderer.request();
   });
 
+  render();
+}
+
+/** The separate dice window: the same rolls and history, without the bridge, menus or auto-combat. */
+async function bootDiceWindow() {
+  setupDiceWindowChrome();
+  store.passive = true;
+  store.subscribe(() => renderer.request());
+  store.onRollBroadcast((roll) => showRollToast(roll));
+  await store.init();
   render();
 }
 

@@ -531,6 +531,8 @@ class HubStore {
     this.rolls = [];
     this.rollsClearedAt = 0;
     this.secretRolls = this._loadSecretRolls();
+    // A second window of the same client (the dice window): reads and rolls, never does the GM's chores
+    this.passive = false;
     this.publicHandouts = {};
     this.publicCombat = null;
     this.publicAssetBase = "";
@@ -641,7 +643,7 @@ class HubStore {
     this.publicHandouts = meta[KEY_HANDOUTS] || {};
     this.publicCombat = meta[KEY_COMBAT] || null;
     this.publicAssetBase = typeof meta[KEY_ASSET_BASE] === "string" ? meta[KEY_ASSET_BASE] : "";
-    if (this.isGM) {
+    if (this.isGM && !this.passive) {
       this._absorbLegacy(meta);
       this._yieldCombatIfTakenOver();
     }
@@ -803,7 +805,7 @@ class HubStore {
 
     OBR.broadcast.onMessage(CHANNEL_COMBAT_JOIN, (event) => {
       const { characterId, initiative } = event?.data || {};
-      if (this.isGM && !this._isCombatForeign() && this.characters[characterId]) {
+      if (this.isGM && !this.passive && !this._isCombatForeign() && this.characters[characterId]) {
         this.putCharacterInCombat(characterId, Number(initiative) || 0);
       }
     });

@@ -1599,26 +1599,73 @@ html, body {
   flex-shrink: 0;
 }
 
-/* Drag the corner to resize the Owlbear window */
+/* Window size: the header button cycles sizes, the corner grip resizes freely */
+.size-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.size-btn:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+/* Kept away from the corner: Owlbear rounds the window's corners and would cut it off */
 .resize-grip {
   position: fixed;
-  right: 0;
-  bottom: 0;
-  width: 18px;
-  height: 18px;
+  right: 14px;
+  bottom: 8px;
+  width: 22px;
+  height: 22px;
   z-index: 1000;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
   cursor: nwse-resize;
   touch-action: none;
-  background:
-    linear-gradient(135deg, transparent 0 55%, var(--muted) 55% 62%, transparent 62% 72%, var(--muted) 72% 79%, transparent 79%);
-  opacity: 0.55;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.8;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+.resize-grip::before {
+  content: "⤡";
 }
 .resize-grip:hover,
 body.is-resizing .resize-grip {
   opacity: 1;
+  color: var(--gold);
+  border-color: var(--gold);
 }
 body.is-resizing,
 body.is-resizing * {
   cursor: nwse-resize !important;
   user-select: none !important;
+}
+
+/* Separate dice window (index.html?view=dice) */
+body.dice-view .tabs,
+body.dice-view .header-actions,
+body.dice-view #settings-drawer,
+body.dice-view .resize-grip {
+  display: none !important;
+}
+.dice-win-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
 }
