@@ -9,6 +9,7 @@ import {
   stepTurn,
   updateEntry,
 } from "./combat-logic.js";
+import { unzipSheetTexts, zipSheetTexts } from "./text-zip.js";
 
 export const NS = "ua.dnd.hub";
 const KEY_COMBAT = `${NS}/combat`;
@@ -369,10 +370,11 @@ function packCharacter(c) {
   for (const [key, neutral] of Object.entries(NEUTRAL_FIELDS)) {
     if (slim[key] === undefined || JSON.stringify(slim[key]) === JSON.stringify(neutral)) delete slim[key];
   }
-  return slim;
+  return zipSheetTexts(slim);
 }
 
-function unpackCharacter(packed, id) {
+function unpackCharacter(stored, id) {
+  const packed = unzipSheetTexts(stored);
   const base = createEmptyCharacter({ id });
   return {
     ...base,
@@ -969,6 +971,17 @@ class HubStore {
   _fitToLimit(patch) {
     const merged = { ...this.lastMeta, ...patch };
     let size = byteLength(merged);
+    if (size <= ROOM_LIMIT_BYTES) return patch;
+
+    // Heroes saved by older versions still hold plain texts: compress them now
+    const zipped = {};
+    for (const [key, value] of Object.entries(merged)) {
+      if (!key.startsWith(CHAR_PREFIX) || !value) continue;
+      const slim = zipSheetTexts(value);
+      if (slim !== value) zipped[key] = merged[key] = slim;
+    }
+    patch = { ...patch, ...zipped };
+    size = byteLength(merged);
     if (size <= ROOM_LIMIT_BYTES) return patch;
 
     const rolls = merged[KEY_ROLLS];
