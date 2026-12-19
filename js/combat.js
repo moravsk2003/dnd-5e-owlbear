@@ -330,9 +330,10 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
                 const isDead = (Number(entry.hp) || 0) <= 0;
                 const fac = store.getFaction(entry.faction);
                 const groups = snap.factions?.groups || [];
+                const isTokenSelected = Boolean(entry.tokenId && (uiState.selectedTokenIds || []).includes(entry.tokenId));
 
                 return `
-                  <div class="combat-entry ${isActive ? "is-active" : ""} ${entry.hidden ? "is-hidden" : ""} ${isDead ? "is-dead" : ""}" data-entry-id="${esc(entry.id)}">
+                  <div class="combat-entry ${isActive ? "is-active" : ""} ${isTokenSelected ? "is-token-selected" : ""} ${entry.hidden ? "is-hidden" : ""} ${isDead ? "is-dead" : ""}" data-entry-id="${esc(entry.id)}">
                     <div class="combat-entry-top">
                       ${
                         isGM
@@ -359,6 +360,14 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
                           }
                           ${entry.hidden ? `<span class="tag tag-muted">Приховано</span>` : ""}
                           ${entry.refId && (isGM || entry.kind === "pc") ? `<button class="sheet-pill-btn" data-act="open-ref" data-kind="${esc(entry.kind)}" data-ref="${esc(entry.refId)}" title="Відкрити лист">${ICON_SHEET} Лист</button>` : ""}
+                          ${
+                            isGM && snap.obrAvailable
+                              ? entry.tokenId
+                                ? `<button class="sheet-pill-btn" data-act="focus-token" title="Виділити й показати токен на карті">🎯</button>
+                                   <button class="sheet-pill-btn" data-act="bind-token" title="Переприв’язати до вибраного токена на карті">🔗</button>`
+                                : `<button class="sheet-pill-btn warn-pill" data-act="bind-token" title="Виділіть токен на карті та натисніть, щоб прив’язати">🔗 Без токена</button>`
+                              : ""
+                          }
                         </div>
                         <div class="hp-bar-wrap">
                           <div class="hp-bar-fill ${hpPct <= 25 ? "hp-low" : hpPct <= 60 ? "hp-mid" : ""}" style="width:${hpPct}%"></div>
@@ -525,25 +534,39 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
     for (const item of await OBR.scene.items.getItems(sel)) {
       const { characters, npcs, combat: current } = store.getSnapshot();
       const sheetId = item.metadata?.[`${NS}/sheetId`];
-      const pc = characters[sheetId];
-      const npc = npcs[sheetId];
+      const normName = String(item.name || "").trim().toLowerCase();
+      const pc =
+        characters[sheetId] ||
+        Object.values(characters).find((c) => c?.tokenId === item.id) ||
+        (normName ? Object.values(characters).find((c) => String(c?.name || "").trim().toLowerCase() === normName) : null);
+      const npc =
+        npcs[sheetId] ||
+        Object.values(npcs).find((n) => n?.tokenId === item.id) ||
+        (normName ? Object.values(npcs).find((n) => String(n?.name || "").trim().toLowerCase() === normName) : null);
+
       const initiative = rollFormula(initiativeFormula(pc || npc)).total;
       if (pc) {
         await store.putCharacterInCombat(pc.id, initiative, item.id);
       } else if (!current.entries.some((e) => e.tokenId === item.id)) {
-        const hp = Number(npc?.maxHp ?? 10);
-        await addNpcToCombat({
-          kind: "npc",
-          refId: npc?.id,
-          name: uniqueNpcName(npc?.name || item.name || "Токен", current.entries),
-          initiative,
-          hp,
-          maxHp: hp,
-          ac: npc?.ac ?? 12,
-          faction: npc?.faction || "monsters",
-          hidden: !item.visible,
-          tokenId: item.id,
-        });
+        const unbound = npc ? current.entries.find((e) => e.kind === "npc" && e.refId === npc.id && !e.tokenId) : null;
+        if (unbound) {
+          const updated = await store.patchEntry(unbound.id, { tokenId: item.id, hidden: !item.visible });
+          await syncEntryBar(updated.entries.find((e) => e.id === unbound.id));
+        } else {
+          const hp = Number(npc?.maxHp ?? 10);
+          await addNpcToCombat({
+            kind: "npc",
+            refId: npc?.id,
+            name: uniqueNpcName(npc?.name || item.name || "Токен", current.entries),
+            initiative,
+            hp,
+            maxHp: hp,
+            ac: npc?.ac ?? 12,
+            faction: npc?.faction || "monsters",
+            hidden: !item.visible,
+            tokenId: item.id,
+          });
+        }
       }
     }
   });
@@ -613,5 +636,66 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
     });
 
     onEntry('[data-act="open-ref"]', "click", (btn) => onOpenSheet(btn.dataset.kind, btn.dataset.ref));
+
+    onEntry('[data-act="focus-token"]', "click", async () => {
+      if (!OBR.isAvailable) return;
+      const entry = store.getSnapshot().combat.entries.find((e) => e.id === entryId);
+      if (!entry?.tokenId) return;
+      try {
+        const [token] = await OBR.scene.items.getItems([entry.tokenId]);
+        if (!token) {
+          await store.patchEntry(entryId, { tokenId: null });
+          await OBR.notification.show("Токен не знайдено на сцені — прив’яжіть заново.", "WARNING");
+          return;
+        }
+        await OBR.player.select([token.id]);
+        if (OBR.viewport?.animateToBounds && token.position) {
+          const dpi = (await OBR.scene.grid.getDpi().catch(() => 150)) || 150;
+          const pad = dpi * 3;
+          await OBR.viewport.animateToBounds({
+            min: { x: token.position.x - pad, y: token.position.y - pad },
+            max: { x: token.position.x + pad, y: token.position.y + pad },
+          });
+        }
+      } catch (err) {
+        console.warn("Focus token error:", err);
+      }
+    });
+
+    onEntry('[data-act="bind-token"]', "click", async () => {
+      if (!OBR.isAvailable) return;
+      const sel = await OBR.player.getSelection();
+      if (!Array.isArray(sel) || sel.length !== 1) {
+        await OBR.notification.show("Спочатку виділіть один токен на карті, потім натисніть 🔗.", "WARNING");
+        return;
+      }
+      const [token] = await OBR.scene.items.getItems(sel);
+      if (!token || token.type !== "IMAGE" || (token.layer !== "CHARACTER" && token.layer !== "PROP")) {
+        await OBR.notification.show("Виділений об’єкт не є токеном персонажа або пропом.", "WARNING");
+        return;
+      }
+      const curEntries = store.getSnapshot().combat.entries || [];
+      const me = curEntries.find((e) => e.id === entryId);
+      if (!me) return;
+      for (const other of curEntries) {
+        if (other.id !== entryId && other.tokenId === token.id) {
+          await store.patchEntry(other.id, { tokenId: null });
+        }
+      }
+      const updated = await store.patchEntry(entryId, { tokenId: token.id });
+      if (me.refId && !token.metadata?.[`${NS}/sheetId`]) {
+        try {
+          await OBR.scene.items.updateItems([token.id], (drafts) => {
+            for (const d of drafts) {
+              d.metadata = { ...(d.metadata || {}), [`${NS}/sheetId`]: me.refId };
+            }
+          });
+        } catch (err) {
+          console.warn("Failed to stamp sheetId on token:", err);
+        }
+      }
+      await syncEntryBar(updated.entries.find((e) => e.id === entryId));
+      await OBR.notification.show(`🔗 Токен прив’язано до ${me.name}`, "SUCCESS");
+    });
   });
 }

@@ -26,6 +26,7 @@ const uiState = {
   activeTab: DICE_VIEW ? "dice" : "characters", // "characters" | "npcs" | "combat" | "dice"
   selectedCharId: null,
   selectedNpcId: null,
+  selectedTokenIds: [],
   npcSearch: "",
   rollMode: "normal",
   diceCount: 1,
@@ -673,8 +674,16 @@ let lastAutoSelectedTokenId = null;
 function setupTokenSelectionSync() {
   if (!OBR.isAvailable || !OBR.player?.onChange || !OBR.scene?.items?.getItems) return;
   OBR.player.onChange(async (player) => {
-    const sel = player?.selection;
-    if (!Array.isArray(sel) || sel.length !== 1) {
+    const sel = Array.isArray(player?.selection) ? player.selection : [];
+    const prevSel = uiState.selectedTokenIds || [];
+    const selChanged = sel.length !== prevSel.length || sel.some((id, idx) => id !== prevSel[idx]);
+    uiState.selectedTokenIds = [...sel];
+
+    if (selChanged && uiState.activeTab === "combat") {
+      renderer.request();
+    }
+
+    if (sel.length !== 1) {
       lastAutoSelectedTokenId = null;
       return;
     }

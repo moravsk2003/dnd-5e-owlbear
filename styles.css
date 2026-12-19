@@ -796,6 +796,17 @@ html, body {
   background: #232534;
 }
 
+.combat-entry.is-token-selected {
+  border-color: #5c7cfa;
+  box-shadow: 0 0 0 1px rgba(92, 124, 250, 0.65), 0 0 12px rgba(92, 124, 250, 0.25);
+  background: #1f2438;
+}
+
+.combat-entry.is-active.is-token-selected {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(92, 124, 250, 0.75), 0 0 12px rgba(212, 175, 55, 0.3);
+}
+
 .combat-entry.is-hidden {
   opacity: 0.75;
   border-style: dashed;
@@ -1189,6 +1200,16 @@ html, body {
 
 .sheet-pill-btn:hover {
   background: rgba(92, 124, 250, 0.25);
+}
+
+.sheet-pill-btn.warn-pill {
+  border-color: rgba(229, 130, 50, 0.65);
+  background: rgba(229, 130, 50, 0.16);
+  color: #ffc38a;
+}
+
+.sheet-pill-btn.warn-pill:hover {
+  background: rgba(229, 130, 50, 0.28);
 }
 
 .dice-qty-bar {

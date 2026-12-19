@@ -200,6 +200,8 @@ class AutoCombatController {
   }
 
   noteCombatCleared() {
+    clearTimeout(this._retryTimer);
+    this._retryTimer = null;
     this.clearCooldownUntil = Date.now() + CLEAR_COOLDOWN_MS;
   }
 
@@ -364,6 +366,8 @@ class AutoCombatController {
 
   async _maybeRunAiTurn() {
     if (!this.enabled || !store.isGM || this.runningTurn) return;
+    clearTimeout(this._retryTimer);
+    this._retryTimer = null;
     const snap = store.getSnapshot();
     const { combat, factions } = snap;
     if (this.mode === "full" && !factions?.autoTurns) {
