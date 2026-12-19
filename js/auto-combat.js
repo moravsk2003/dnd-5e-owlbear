@@ -95,7 +95,7 @@ function uniqueNpcName(baseName, takenNames) {
 
 class AutoCombatController {
   constructor() {
-    this.enabled = false;
+    this.mode = "off"; // "off" | "combat" | "full"
     this.runningTurn = false;
     this.scanning = false;
     this.statusText = "Вимкнено";
@@ -106,6 +106,10 @@ class AutoCombatController {
     this.rerender = () => {};
     this._scanTimer = null;
     this._initialized = false;
+  }
+
+  get enabled() {
+    return this.mode !== "off";
   }
 
   onChange(cb) {
@@ -136,7 +140,7 @@ class AutoCombatController {
 
     if (OBR.isAvailable && OBR.scene?.items?.onChange) {
       OBR.scene.items.onChange(() => {
-        if (!this.enabled || !store.isGM) return;
+        if (this.mode !== "full" || !store.isGM) return;
         clearTimeout(this._scanTimer);
         this._scanTimer = setTimeout(() => this._checkProximity(), PROXIMITY_DEBOUNCE_MS);
       });
@@ -144,7 +148,7 @@ class AutoCombatController {
 
     if (OBR.isAvailable && OBR.scene?.onReadyChange) {
       OBR.scene.onReadyChange((ready) => {
-        if (ready && this.enabled && store.isGM) {
+        if (ready && this.mode === "full" && store.isGM) {
           clearTimeout(this._scanTimer);
           this._scanTimer = setTimeout(() => this._checkProximity(), PROXIMITY_DEBOUNCE_MS);
         }
@@ -152,24 +156,44 @@ class AutoCombatController {
     }
   }
 
-  setEnabled(next) {
-    const target = Boolean(next);
-    if (this.enabled === target) return;
-    this.enabled = target;
+  setMode(nextMode) {
+    const allowed = new Set(["off", "combat", "full"]);
+    const target = allowed.has(nextMode) ? nextMode : "off";
+    if (this.mode === target) return;
+    this.mode = target;
     this.consecutiveErrors = 0;
-    if (!target) {
+    if (target !== "full") {
       clearTimeout(this._scanTimer);
+    }
+    if (target === "off") {
       if (this.uiState) this.uiState.aiBusyEntryId = null;
       this._setStatus("Вимкнено");
       return;
     }
-    this._setStatus("Активно: спостерігаю за картою");
+    if (target === "combat") {
+      this._setStatus("Тільки в бою: очікую активного бою");
+      this._emit();
+      this._maybeRunAiTurn();
+      return;
+    }
+    this._setStatus("Повний режим: спостерігаю за картою");
+    this._emit();
     this._checkProximity();
     this._maybeRunAiTurn();
   }
 
+  cycleMode() {
+    if (this.mode === "off") this.setMode("combat");
+    else if (this.mode === "combat") this.setMode("full");
+    else this.setMode("off");
+  }
+
+  setEnabled(next) {
+    this.setMode(next ? "combat" : "off");
+  }
+
   toggle() {
-    this.setEnabled(!this.enabled);
+    this.cycleMode();
   }
 
   noteCombatCleared() {
@@ -187,7 +211,7 @@ class AutoCombatController {
   }
 
   async _checkProximity() {
-    if (!this.enabled || !store.isGM || !OBR.isAvailable || this.scanning) return;
+    if (this.mode !== "full" || !store.isGM || !OBR.isAvailable || this.scanning) return;
     if (Date.now() < this.clearCooldownUntil) return;
 
     const snap = store.getSnapshot();
@@ -339,12 +363,16 @@ class AutoCombatController {
     if (!this.enabled || !store.isGM || this.runningTurn) return;
     const snap = store.getSnapshot();
     const { combat, factions } = snap;
-    if (!factions?.autoTurns) {
+    if (this.mode === "full" && !factions?.autoTurns) {
       this._setStatus("Авто-аґро увімкнено (авто-ходи вимк.)");
       return;
     }
     if (!combat?.active || !combat.entries?.length) {
-      this._setStatus("Очікую бою або зближення груп");
+      this._setStatus(
+        this.mode === "combat"
+          ? "Тільки в бою: очікую початку бою"
+          : "Очікую бою або зближення груп"
+      );
       return;
     }
 

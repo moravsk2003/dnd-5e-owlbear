@@ -100,9 +100,11 @@ function renderAutoCombatCard(snap, uiState) {
   return `
     <div class="card compact-card auto-combat-card">
       <div class="auto-combat-top">
-        <button class="btn btn-sm ${autoCombat.enabled ? "btn-success" : ""}" data-act="toggle-auto-combat">
-          ${autoCombat.enabled ? "🟢 Авто-бій ШІ: ВКЛ" : "⚪ Авто-бій ШІ: ВИМК"}
-        </button>
+        <div class="auto-mode-group">
+          <button class="btn btn-xs ${autoCombat.mode === "off" ? "btn-primary" : ""}" data-auto-mode="off" title="Вимкнути авто-ходи й авто-аґро">⚪ Вимк</button>
+          <button class="btn btn-xs ${autoCombat.mode === "combat" ? "btn-gold" : ""}" data-auto-mode="combat" title="Авто-ходи ШІ лише для тих, хто вже в бою — без авто-аґро з карти">⚔ Тільки в бою</button>
+          <button class="btn btn-xs ${autoCombat.mode === "full" ? "btn-success" : ""}" data-auto-mode="full" title="Авто-аґро при зближенні + авто-ходи ШІ">🟢 Авто-бій + Аґро</button>
+        </div>
         <span class="muted auto-status-text">${esc(autoCombat.statusText)}</span>
       </div>
       <details class="accordion-inline" data-section="autoCombatCfg" ${cfgOpen ? "open" : ""}>
@@ -444,7 +446,9 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
     rerender();
   });
 
-  on('[data-act="toggle-auto-combat"]', "click", () => autoCombat.toggle());
+  container.querySelectorAll("[data-auto-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => autoCombat.setMode(btn.dataset.autoMode));
+  });
 
   on('[data-section="autoCombatCfg"]', "toggle", (e) => {
     if (uiState.openSections) uiState.openSections.autoCombatCfg = e.currentTarget.open;

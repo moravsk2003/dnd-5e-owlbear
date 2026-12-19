@@ -401,8 +401,16 @@ function renderHeader(snap) {
 
   if (autoBtn) {
     autoBtn.style.display = isGM ? "inline-flex" : "none";
-    autoBtn.className = `auto-pill ${autoCombat.enabled ? "on" : "off"}`;
-    autoBtn.textContent = autoCombat.enabled ? "🤖 Авто: ВКЛ" : "🤖 Авто: ВИМК";
+    if (autoCombat.mode === "combat") {
+      autoBtn.className = "auto-pill combat";
+      autoBtn.textContent = "⚔ Авто: БІЙ";
+    } else if (autoCombat.mode === "full") {
+      autoBtn.className = "auto-pill on";
+      autoBtn.textContent = "🤖 Авто: ВСЕ";
+    } else {
+      autoBtn.className = "auto-pill off";
+      autoBtn.textContent = "🤖 Авто: ВИМК";
+    }
   }
 
   if (bridgeBtn) {
@@ -961,7 +969,7 @@ async function boot() {
   setupTokenSelectionSync();
 
   autoCombat.init(uiState, render);
-  document.getElementById("auto-combat-pill")?.addEventListener("click", () => autoCombat.toggle());
+  document.getElementById("auto-combat-pill")?.addEventListener("click", () => autoCombat.cycleMode());
   autoCombat.onChange(() => {
     renderHeader(store.getSnapshot());
     if (uiState.activeTab === "combat") renderer.request();
