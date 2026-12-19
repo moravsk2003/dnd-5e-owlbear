@@ -147,43 +147,65 @@ function renderRollModes(mode) {
   `;
 }
 
+function resolveAttackAbility(sheet, atk) {
+  const mode = atk?.ability || "manual";
+  if (mode === "melee") return "str";
+  if (mode === "ranged") return "dex";
+  if (mode === "spell") return sheet?.spellAbility || "int";
+  return mode;
+}
+
 function computeAttackBonus(sheet, atk) {
-  const ability = atk?.ability || "manual";
-  if (ability === "manual" || !sheet) return Number(atk?.bonus) || 0;
-  const abKey = ability === "spell" ? (sheet.spellAbility || "int") : ability;
+  const mode = atk?.ability || "manual";
+  if (mode === "manual" || !sheet) return Number(atk?.bonus) || 0;
+  const abKey = resolveAttackAbility(sheet, atk);
   const mod = abilityMod(sheet.abilities?.[abKey]);
-  const prof = atk?.prof !== false ? profBonusForLevel(sheet.level) : 0;
+  const isSimpleAuto = mode === "melee" || mode === "ranged" || mode === "spell";
+  const prof = isSimpleAuto || atk?.prof !== false ? profBonusForLevel(sheet.level) : 0;
   const extra = Number(atk?.bonus) || 0;
   return mod + prof + extra;
 }
 
+function computeAttackDamage(sheet, atk) {
+  const raw = String(atk?.damage || "").trim();
+  if (!raw || raw === "0" || !sheet) return raw;
+  const mode = atk?.ability || "manual";
+  if (mode !== "melee" && mode !== "ranged" && mode !== "str" && mode !== "dex") {
+    return raw;
+  }
+  const abKey = resolveAttackAbility(sheet, atk);
+  const mod = abilityMod(sheet.abilities?.[abKey]);
+  if (!mod) return raw;
+  const compact = raw.replace(/\s+/g, "").replace(/[−–]/g, "-");
+  // Add ability mod only to pure dice formulas (e.g. "1d6", "1d4+1d6") so manual "+2" isn't doubled
+  if (/^\d*[dдк]\d+(?:\+\d*[dдк]\d+)*$/i.test(compact)) {
+    return `${compact}${mod > 0 ? `+${mod}` : mod}`;
+  }
+  return raw;
+}
+
 function renderAttackBlock(idx, atk, f, sheet = null) {
   const isPc = Boolean(sheet);
-  const ability = isPc ? (atk?.ability || "manual") : "manual";
+  const rawMode = isPc ? (atk?.ability || "manual") : "manual";
+  const mode = rawMode === "str" ? "melee" : rawMode === "dex" ? "ranged" : rawMode;
+  const isSimpleAuto = mode === "melee" || mode === "ranged" || mode === "spell";
   const bonus = isPc ? computeAttackBonus(sheet, atk) : (Number(atk[f.bonus]) || 0);
   const rawBonus = Number(atk[f.bonus]) || 0;
-  const damage = String(atk.damage || "").trim();
-  const hasDmg = damage !== "" && damage !== "0";
+  const computedDmg = isPc ? computeAttackDamage(sheet, atk) : String(atk.damage || "").trim();
+  const hasDmg = computedDmg !== "" && computedDmg !== "0";
   const prof = isPc ? profBonusForLevel(sheet.level) : 0;
+  const saveDcHint = isPc && mode === "spell"
+    ? ` · СЛ ${8 + prof + abilityMod(sheet.abilities?.[sheet.spellAbility || "int"])}`
+    : "";
 
   const pcHitControls = isPc ? `
-    <select class="select select-xs atk-ability-sel" ${f.attr}="ability" title="Авто-розрахунок влучання від характеристики">
-      <option value="manual" ${ability === "manual" ? "selected" : ""}>Вручну</option>
-      <option value="str" ${ability === "str" ? "selected" : ""}>СИЛ</option>
-      <option value="dex" ${ability === "dex" ? "selected" : ""}>СПР</option>
-      <option value="con" ${ability === "con" ? "selected" : ""}>СТА</option>
-      <option value="int" ${ability === "int" ? "selected" : ""}>ІНТ</option>
-      <option value="wis" ${ability === "wis" ? "selected" : ""}>МУД</option>
-      <option value="cha" ${ability === "cha" ? "selected" : ""}>ХАР</option>
-      <option value="spell" ${ability === "spell" ? "selected" : ""}>Закл.</option>
+    <select class="select select-xs atk-ability-sel" ${f.attr}="ability" title="Оберіть тип атаки — влучання і бонус до шкоди рахуються самі">
+      <option value="melee" ${mode === "melee" ? "selected" : ""}>⚔ Ближня</option>
+      <option value="ranged" ${mode === "ranged" ? "selected" : ""}>🏹 Дальня</option>
+      <option value="spell" ${mode === "spell" ? "selected" : ""}>✨ Закляття</option>
+      <option value="manual" ${mode === "manual" ? "selected" : ""}>Вручну</option>
     </select>
-    ${ability !== "manual" ? `
-      <label class="atk-prof-chk" title="Додати бонус майстерності (+${prof})">
-        <input type="checkbox" ${f.attr}="prof" ${atk.prof !== false ? "checked" : ""} />
-        <span>Майст.</span>
-      </label>
-      <label class="atk-mini" title="Додатковий бонус (магічна зброя тощо)"><span>Дод.</span><input class="input input-xxs center" type="number" ${f.attr}="${f.bonus}" value="${rawBonus}" /></label>
-    ` : `
+    ${isSimpleAuto ? "" : `
       <label class="atk-mini"><span>Влуч.</span><input class="input input-xxs center" type="number" ${f.attr}="${f.bonus}" value="${rawBonus}" /></label>
     `}
   ` : `
@@ -198,11 +220,11 @@ function renderAttackBlock(idx, atk, f, sheet = null) {
       </div>
       <div class="atk-line atk-line-2">
         ${pcHitControls}
-        <label class="atk-mini"><span>Шкода</span><input class="input atk-dmg-input" ${f.attr}="damage" value="${esc(atk.damage)}" placeholder="1d8+2" /></label>
+        <label class="atk-mini"><span>${isPc && isSimpleAuto ? "Кубик" : "Шкода"}</span><input class="input atk-dmg-input" ${f.attr}="damage" value="${esc(atk.damage)}" placeholder="${isPc && isSimpleAuto ? "1d8" : "1d8+2"}" /></label>
         <div class="atk-rolls">
-          <button class="btn btn-xs btn-gold atk-main" ${f.rollAttr}="${idx}" title="Кинути влучання${hasDmg ? " і шкоду" : ""} (з перевагою/перешкодою, якщо вона обрана)">⚔ ${fmtMod(bonus)}${hasDmg ? ` · ${esc(damage)}` : ""}</button>
-          <button class="btn btn-xs" ${f.hitAttr}="${idx}" title="Лише влучання">${ICON_TARGET}</button>
-          ${hasDmg ? `<button class="btn btn-xs" ${f.dmgAttr}="${idx}" title="Лише шкода: ${esc(damage)}">💥</button>` : ""}
+          <button class="btn btn-xs btn-gold atk-main" ${f.rollAttr}="${idx}" title="Кинути влучання${hasDmg ? ` і шкоду (${esc(computedDmg)})` : ""}${saveDcHint}">⚔ ${fmtMod(bonus)}${hasDmg ? ` · ${esc(computedDmg)}` : ""}</button>
+          <button class="btn btn-xs" ${f.hitAttr}="${idx}" title="Лише влучання (${fmtMod(bonus)}${saveDcHint})">${ICON_TARGET}</button>
+          ${hasDmg ? `<button class="btn btn-xs" ${f.dmgAttr}="${idx}" title="Лише шкода: ${esc(computedDmg)}">💥</button>` : ""}
         </div>
       </div>
       <input class="input input-note" ${f.attr}="${f.note}" value="${esc(atk[f.note] || "")}" placeholder="${f.notePh}" />
@@ -1014,15 +1036,19 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
             if (i !== idx) return atk;
             if (f === "ability") {
               const nextAbility = input.value;
-              const prevAbility = atk.ability || "manual";
               if (nextAbility === "manual") {
-                return { ...atk, ability: "manual", bonus: computeAttackBonus(cur, atk) };
+                return {
+                  ...atk,
+                  ability: "manual",
+                  bonus: computeAttackBonus(cur, atk),
+                  damage: computeAttackDamage(cur, atk),
+                };
               }
               return {
                 ...atk,
                 ability: nextAbility,
-                prof: atk.prof !== undefined ? atk.prof : true,
-                bonus: prevAbility === "manual" ? 0 : (Number(atk.bonus) || 0),
+                prof: true,
+                bonus: 0,
               };
             }
             if (f === "prof") {
@@ -1042,7 +1068,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
       const atk = cur.attacks[parseInt(btn.dataset.atkRoll, 10)];
       if (!atk) return;
       const { hit, dmg } = rollAttack({
-        name: atk.name, bonus: computeAttackBonus(cur, atk), damage: atk.damage,
+        name: atk.name, bonus: computeAttackBonus(cur, atk), damage: computeAttackDamage(cur, atk),
         mode: uiState.rollMode || "normal", roller: cur.name || snap.playerName, labelPrefix: `${cur.name}: `,
       });
       await store.recordRoll(hit);
@@ -1061,8 +1087,10 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
 
   container.querySelectorAll("[data-atk-dmg]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const atk = live().attacks[parseInt(btn.dataset.atkDmg, 10)];
-      doRoll(atk.damage || "1d6", `Шкода: ${atk.name}`);
+      const cur = live();
+      const atk = cur.attacks[parseInt(btn.dataset.atkDmg, 10)];
+      if (!atk) return;
+      doRoll(computeAttackDamage(cur, atk) || "1d6", `Шкода: ${atk.name}`);
     });
   });
 
@@ -1075,7 +1103,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
 
   container.querySelector('[data-act="add-atk"]')?.addEventListener("click", () => {
     saveChar((cur) => ({
-      attacks: [...(cur.attacks || []), { name: "Нова атака", ability: "str", prof: true, bonus: 0, damage: "1d6", type: "" }],
+      attacks: [...(cur.attacks || []), { name: "Нова атака", ability: "melee", prof: true, bonus: 0, damage: "1d6", type: "" }],
     }));
   });
 
