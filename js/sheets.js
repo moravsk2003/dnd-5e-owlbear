@@ -937,7 +937,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
   });
 
   container.querySelector('[data-act="roll-death-save"]')?.addEventListener("click", async () => {
-    const res = await doRoll("1d20", "Рятунок від смерті");
+    const res = await doRoll("1d20", "Рятунок від смерті", "normal");
     const d20 = res.total;
     if (d20 === 20) {
       await saveChar({ hp: 1, deathSaves: { success: 0, fail: 0 } });

@@ -149,7 +149,7 @@ export function rollFormula(rawFormula, options = {}) {
 
 /** A critical hit rolls every damage die twice: 1d8+3 -> 2d8+3, 2d6+1d4 -> 4d6+2d4. */
 export function doubleDamageDice(formula) {
-  return String(formula || "").replace(/(\d*)\s*[dд]\s*(\d+)/gi, (_, count, sides) => `${(Number(count) || 1) * 2}d${sides}`);
+  return String(formula || "").replace(/(\d*)\s*[dдк]\s*(\d+)/gi, (_, count, sides) => `${(Number(count) || 1) * 2}d${sides}`);
 }
 
 /**
