@@ -184,7 +184,13 @@ function computeAttackDamage(sheet, atk) {
   return raw;
 }
 
-function renderAttackBlock(idx, atk, f, sheet = null) {
+function getAttackRollMode(uiState, key, atk) {
+  const local = uiState?.atkRollModes?.[key];
+  if (local === "adv" || local === "dis") return local;
+  return uiState?.rollMode || "normal";
+}
+
+function renderAttackBlock(idx, atk, f, sheet = null, uiState = null, modeKey = "") {
   const isPc = Boolean(sheet);
   const rawMode = isPc ? (atk?.ability || "manual") : "manual";
   const mode = rawMode === "str" ? "melee" : rawMode === "dex" ? "ranged" : rawMode;
@@ -197,6 +203,9 @@ function renderAttackBlock(idx, atk, f, sheet = null) {
   const saveDcHint = isPc && mode === "spell"
     ? ` · СЛ ${8 + prof + abilityMod(sheet.abilities?.[sheet.spellAbility || "int"])}`
     : "";
+  const localRollMode = uiState?.atkRollModes?.[modeKey] || "";
+  const effectiveRollMode = localRollMode || uiState?.rollMode || "normal";
+  const modeArrow = effectiveRollMode === "adv" ? " ↑" : effectiveRollMode === "dis" ? " ↓" : "";
 
   const pcHitControls = isPc ? `
     <select class="select select-xs atk-ability-sel" ${f.attr}="ability" title="Оберіть тип атаки — влучання і бонус до шкоди рахуються самі">
@@ -213,7 +222,7 @@ function renderAttackBlock(idx, atk, f, sheet = null) {
   `;
 
   return `
-    <div class="action-block atk-block" ${f.idxAttr}="${idx}">
+    <div class="action-block atk-block" ${f.idxAttr}="${idx}" data-atk-mode-key="${esc(modeKey)}">
       <div class="atk-line">
         <input class="input atk-name" ${f.attr}="name" value="${esc(atk.name)}" placeholder="${f.namePh}" />
         <button class="btn btn-xs btn-danger atk-del" ${f.delAttr}="${idx}" title="Видалити">×</button>
@@ -221,9 +230,17 @@ function renderAttackBlock(idx, atk, f, sheet = null) {
       <div class="atk-line atk-line-2">
         ${pcHitControls}
         <label class="atk-mini"><span>${isPc && isSimpleAuto ? "Кубик" : "Шкода"}</span><input class="input atk-dmg-input" ${f.attr}="damage" value="${esc(atk.damage)}" placeholder="${isPc && isSimpleAuto ? "1d8" : "1d8+2"}" /></label>
+        <label class="atk-prof-chk" title="Кидати цю атаку з перевагою (кращий з 2d20)">
+          <input type="checkbox" data-atk-mode="adv" data-atk-mode-key="${esc(modeKey)}" ${localRollMode === "adv" ? "checked" : ""} />
+          <span>Перев.</span>
+        </label>
+        <label class="atk-prof-chk" title="Кидати цю атаку з перешкодою (гірший з 2d20)">
+          <input type="checkbox" data-atk-mode="dis" data-atk-mode-key="${esc(modeKey)}" ${localRollMode === "dis" ? "checked" : ""} />
+          <span>Перешк.</span>
+        </label>
         <div class="atk-rolls">
-          <button class="btn btn-xs btn-gold atk-main" ${f.rollAttr}="${idx}" title="Кинути влучання${hasDmg ? ` і шкоду (${esc(computedDmg)})` : ""}${saveDcHint}">⚔ ${fmtMod(bonus)}${hasDmg ? ` · ${esc(computedDmg)}` : ""}</button>
-          <button class="btn btn-xs" ${f.hitAttr}="${idx}" title="Лише влучання (${fmtMod(bonus)}${saveDcHint})">${ICON_TARGET}</button>
+          <button class="btn btn-xs btn-gold atk-main" ${f.rollAttr}="${idx}" title="Кинути влучання${hasDmg ? ` і шкоду (${esc(computedDmg)})` : ""}${saveDcHint}">⚔ ${fmtMod(bonus)}${modeArrow}${hasDmg ? ` · ${esc(computedDmg)}` : ""}</button>
+          <button class="btn btn-xs" ${f.hitAttr}="${idx}" title="Лише влучання (${fmtMod(bonus)}${modeArrow}${saveDcHint})">${ICON_TARGET}</button>
           ${hasDmg ? `<button class="btn btn-xs" ${f.dmgAttr}="${idx}" title="Лише шкода: ${esc(computedDmg)}">💥</button>` : ""}
         </div>
       </div>
@@ -582,11 +599,11 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
   const spellAtk = prof + spellMod;
   const rollMode = uiState.rollMode || "normal";
 
-  const doRoll = async (formula, label) => {
+  const doRoll = async (formula, label, modeOverride = null) => {
     const res = rollFormula(formula, {
       label: `${c.name}: ${label}`,
       roller: c.name || snap.playerName,
-      mode: rollMode,
+      mode: modeOverride || rollMode,
       secret: false,
     });
     await store.recordRoll(res);
@@ -775,7 +792,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
     <details class="card accordion" data-section="attacks" ${openSec.attacks ? "open" : ""}>
       <summary>Атаки та Зброя</summary>
       <div class="attacks-list">
-        ${(c.attacks || []).map((atk, idx) => renderAttackBlock(idx, atk, PC_ATTACK_FIELDS, c)).join("")}
+        ${(c.attacks || []).map((atk, idx) => renderAttackBlock(idx, atk, PC_ATTACK_FIELDS, c, uiState, `pc:${c.id}:${idx}`)).join("")}
       </div>
       <button class="btn btn-xs" style="margin-top:6px" data-act="add-atk">+ Додати атаку</button>
     </details>
@@ -1062,14 +1079,29 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
     });
   });
 
+  container.querySelectorAll("[data-atk-mode]").forEach((chk) => {
+    chk.addEventListener("change", () => {
+      const key = chk.dataset.atkModeKey;
+      const modeVal = chk.dataset.atkMode;
+      uiState.atkRollModes = uiState.atkRollModes || {};
+      if (chk.checked) {
+        uiState.atkRollModes[key] = modeVal;
+      } else if (uiState.atkRollModes[key] === modeVal) {
+        delete uiState.atkRollModes[key];
+      }
+      callbacks.rerender();
+    });
+  });
+
   container.querySelectorAll("[data-atk-roll]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const cur = live();
-      const atk = cur.attacks[parseInt(btn.dataset.atkRoll, 10)];
+      const idx = parseInt(btn.dataset.atkRoll, 10);
+      const atk = cur.attacks[idx];
       if (!atk) return;
       const { hit, dmg } = rollAttack({
         name: atk.name, bonus: computeAttackBonus(cur, atk), damage: computeAttackDamage(cur, atk),
-        mode: uiState.rollMode || "normal", roller: cur.name || snap.playerName, labelPrefix: `${cur.name}: `,
+        mode: getAttackRollMode(uiState, `pc:${cur.id}:${idx}`), roller: cur.name || snap.playerName, labelPrefix: `${cur.name}: `,
       });
       await store.recordRoll(hit);
       if (dmg) await store.recordRoll(dmg);
@@ -1079,9 +1111,10 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
   container.querySelectorAll("[data-atk-hit]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const cur = live();
-      const atk = cur.attacks[parseInt(btn.dataset.atkHit, 10)];
+      const idx = parseInt(btn.dataset.atkHit, 10);
+      const atk = cur.attacks[idx];
       if (!atk) return;
-      doRoll(`1d20${fmtMod(computeAttackBonus(cur, atk))}`, `Атака: ${atk.name}`);
+      doRoll(`1d20${fmtMod(computeAttackBonus(cur, atk))}`, `Атака: ${atk.name}`, getAttackRollMode(uiState, `pc:${cur.id}:${idx}`));
     });
   });
 
@@ -1284,11 +1317,11 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
   const npcChat = (uiState.npcChats || {})[n.id] || [];
   const npcAiBusy = uiState.npcAiBusyId === n.id;
 
-  const doRoll = async (formula, label) => {
+  const doRoll = async (formula, label, modeOverride = null) => {
     const res = rollFormula(formula, {
       label: `${n.name}: ${label}`,
       roller: n.name,
-      mode: uiState.rollMode || "normal",
+      mode: modeOverride || uiState.rollMode || "normal",
       secret: secretRoll,
     });
     await store.recordRoll(res);
@@ -1381,7 +1414,7 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
     <div class="card">
       <div class="section-subtitle">Дії та Атаки</div>
       <div class="attacks-list">
-        ${(n.actions || []).map((act, idx) => renderAttackBlock(idx, act, NPC_ACTION_FIELDS)).join("")}
+        ${(n.actions || []).map((act, idx) => renderAttackBlock(idx, act, NPC_ACTION_FIELDS, null, uiState, `npc:${n.id}:${idx}`)).join("")}
       </div>
       <button class="btn btn-xs" style="margin-top:6px" data-act="add-npc-action">+ Додати дію</button>
     </div>
@@ -1537,14 +1570,29 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
     });
   });
 
+  container.querySelectorAll("[data-atk-mode]").forEach((chk) => {
+    chk.addEventListener("change", () => {
+      const key = chk.dataset.atkModeKey;
+      const modeVal = chk.dataset.atkMode;
+      uiState.atkRollModes = uiState.atkRollModes || {};
+      if (chk.checked) {
+        uiState.atkRollModes[key] = modeVal;
+      } else if (uiState.atkRollModes[key] === modeVal) {
+        delete uiState.atkRollModes[key];
+      }
+      callbacks.rerender();
+    });
+  });
+
   container.querySelectorAll("[data-npc-roll]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const cur = live();
-      const act = cur.actions[parseInt(btn.dataset.npcRoll, 10)];
+      const idx = parseInt(btn.dataset.npcRoll, 10);
+      const act = cur.actions[idx];
       if (!act) return;
       const { hit, dmg } = rollAttack({
         name: act.name, bonus: act.hit, damage: act.damage,
-        mode: uiState.rollMode || "normal", roller: cur.name, labelPrefix: `${cur.name}: `,
+        mode: getAttackRollMode(uiState, `npc:${cur.id}:${idx}`), roller: cur.name, labelPrefix: `${cur.name}: `,
         secret: Boolean(uiState.npcSecretRoll),
       });
       await store.recordRoll(hit);
@@ -1554,8 +1602,11 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
 
   container.querySelectorAll("[data-npc-hit]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const act = live().actions[parseInt(btn.dataset.npcHit, 10)];
-      doRoll(`1d20${fmtMod(Number(act.hit) || 0)}`, `Атака: ${act.name}`);
+      const cur = live();
+      const idx = parseInt(btn.dataset.npcHit, 10);
+      const act = cur.actions[idx];
+      if (!act) return;
+      doRoll(`1d20${fmtMod(Number(act.hit) || 0)}`, `Атака: ${act.name}`, getAttackRollMode(uiState, `npc:${cur.id}:${idx}`));
     });
   });
 
