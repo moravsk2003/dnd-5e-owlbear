@@ -601,6 +601,11 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
         const res = await resp.json();
         if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
         uiState.lastAiTurn = res.data;
+      } catch (err) {
+        console.error("Manual AI turn failed:", err);
+        if (OBR.isAvailable && OBR.notification?.show) {
+          await OBR.notification.show(`Помилка ходу ШІ: ${err?.message || err}`, "ERROR").catch(() => {});
+        }
       } finally {
         uiState.aiBusyEntryId = null;
         rerender();

@@ -105,6 +105,7 @@ class AutoCombatController {
     this.uiState = null;
     this.rerender = () => {};
     this._scanTimer = null;
+    this._retryTimer = null;
     this._initialized = false;
   }
 
@@ -162,6 +163,8 @@ class AutoCombatController {
     if (this.mode === target) return;
     this.mode = target;
     this.consecutiveErrors = 0;
+    clearTimeout(this._retryTimer);
+    this._retryTimer = null;
     if (target !== "full") {
       clearTimeout(this._scanTimer);
     }
@@ -428,12 +431,15 @@ class AutoCombatController {
         }
       } finally {
         this.runningTurn = false;
+        if (this.enabled) queueMicrotask(() => this._maybeRunAiTurn());
       }
       return;
     }
 
     // Alive NPC turn driven by LLM
     this.runningTurn = true;
+    let shouldContinue = false;
+    let shouldRetry = false;
     this._setStatus(`🤖 Хід ШІ: ${active.name}`);
     if (this.uiState) this.uiState.aiBusyEntryId = active.id;
     this.rerender();
@@ -466,6 +472,7 @@ class AutoCombatController {
       const afterCombat = store.getSnapshot().combat;
       if (this.enabled && afterCombat.active && afterCombat.activeId === active.id) {
         await store.stepTurn(1);
+        shouldContinue = true;
       }
     } catch (err) {
       console.error("AutoCombat turn failed:", err);
@@ -474,7 +481,8 @@ class AutoCombatController {
         this.setEnabled(false);
         await this._notify(`Авто-бій зупинено через помилку: ${err?.message || err}`, "ERROR");
       } else {
-        this._setStatus(`Помилка ходу (${err?.message || err})`);
+        this._setStatus(`Помилка ходу — повтор через 2с (${err?.message || err})`);
+        shouldRetry = true;
       }
     } finally {
       if (this.uiState && this.uiState.aiBusyEntryId === active.id) {
@@ -482,6 +490,12 @@ class AutoCombatController {
       }
       this.runningTurn = false;
       this.rerender();
+      if (this.enabled && shouldContinue) {
+        queueMicrotask(() => this._maybeRunAiTurn());
+      } else if (this.enabled && shouldRetry) {
+        clearTimeout(this._retryTimer);
+        this._retryTimer = setTimeout(() => this._maybeRunAiTurn(), 2000);
+      }
     }
   }
 }
