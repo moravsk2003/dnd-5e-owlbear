@@ -1703,6 +1703,23 @@ body.dice-view .resize-grip {
 .atk-mini .input-xxs {
   width: 46px;
 }
+.atk-ability-sel {
+  padding: 3px 4px;
+  font-size: 11px;
+}
+.atk-prof-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.atk-prof-chk input {
+  margin: 0;
+  accent-color: var(--gold);
+}
 .atk-dmg-input {
   width: 92px;
   padding: 3px 6px;

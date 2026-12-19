@@ -114,7 +114,7 @@ export function createEmptyCharacter(overrides = {}) {
     saves: { str: true, dex: false, con: true, int: false, wis: false, cha: false },
     skills: {}, // 0 = none, 1 = prof, 2 = expertise
     attacks: [
-      { name: "Довгий меч", bonus: 4, damage: "1d8+2", type: "рублячий" },
+      { name: "Довгий меч", ability: "str", prof: true, bonus: 0, damage: "1d8+2", type: "рублячий" },
     ],
     spellSlots: {
       1: { max: 0, used: 0 },

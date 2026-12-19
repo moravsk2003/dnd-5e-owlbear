@@ -147,10 +147,49 @@ function renderRollModes(mode) {
   `;
 }
 
-function renderAttackBlock(idx, atk, f) {
-  const bonus = Number(atk[f.bonus]) || 0;
+function computeAttackBonus(sheet, atk) {
+  const ability = atk?.ability || "manual";
+  if (ability === "manual" || !sheet) return Number(atk?.bonus) || 0;
+  const abKey = ability === "spell" ? (sheet.spellAbility || "int") : ability;
+  const mod = abilityMod(sheet.abilities?.[abKey]);
+  const prof = atk?.prof !== false ? profBonusForLevel(sheet.level) : 0;
+  const extra = Number(atk?.bonus) || 0;
+  return mod + prof + extra;
+}
+
+function renderAttackBlock(idx, atk, f, sheet = null) {
+  const isPc = Boolean(sheet);
+  const ability = isPc ? (atk?.ability || "manual") : "manual";
+  const bonus = isPc ? computeAttackBonus(sheet, atk) : (Number(atk[f.bonus]) || 0);
+  const rawBonus = Number(atk[f.bonus]) || 0;
   const damage = String(atk.damage || "").trim();
   const hasDmg = damage !== "" && damage !== "0";
+  const prof = isPc ? profBonusForLevel(sheet.level) : 0;
+
+  const pcHitControls = isPc ? `
+    <select class="select select-xs atk-ability-sel" ${f.attr}="ability" title="Авто-розрахунок влучання від характеристики">
+      <option value="manual" ${ability === "manual" ? "selected" : ""}>Вручну</option>
+      <option value="str" ${ability === "str" ? "selected" : ""}>СИЛ</option>
+      <option value="dex" ${ability === "dex" ? "selected" : ""}>СПР</option>
+      <option value="con" ${ability === "con" ? "selected" : ""}>СТА</option>
+      <option value="int" ${ability === "int" ? "selected" : ""}>ІНТ</option>
+      <option value="wis" ${ability === "wis" ? "selected" : ""}>МУД</option>
+      <option value="cha" ${ability === "cha" ? "selected" : ""}>ХАР</option>
+      <option value="spell" ${ability === "spell" ? "selected" : ""}>Закл.</option>
+    </select>
+    ${ability !== "manual" ? `
+      <label class="atk-prof-chk" title="Додати бонус майстерності (+${prof})">
+        <input type="checkbox" ${f.attr}="prof" ${atk.prof !== false ? "checked" : ""} />
+        <span>Майст.</span>
+      </label>
+      <label class="atk-mini" title="Додатковий бонус (магічна зброя тощо)"><span>Дод.</span><input class="input input-xxs center" type="number" ${f.attr}="${f.bonus}" value="${rawBonus}" /></label>
+    ` : `
+      <label class="atk-mini"><span>Влуч.</span><input class="input input-xxs center" type="number" ${f.attr}="${f.bonus}" value="${rawBonus}" /></label>
+    `}
+  ` : `
+    <label class="atk-mini"><span>Влуч.</span><input class="input input-xxs center" type="number" ${f.attr}="${f.bonus}" value="${bonus}" /></label>
+  `;
+
   return `
     <div class="action-block atk-block" ${f.idxAttr}="${idx}">
       <div class="atk-line">
@@ -158,7 +197,7 @@ function renderAttackBlock(idx, atk, f) {
         <button class="btn btn-xs btn-danger atk-del" ${f.delAttr}="${idx}" title="Видалити">×</button>
       </div>
       <div class="atk-line atk-line-2">
-        <label class="atk-mini"><span>Влуч.</span><input class="input input-xxs center" type="number" ${f.attr}="${f.bonus}" value="${bonus}" /></label>
+        ${pcHitControls}
         <label class="atk-mini"><span>Шкода</span><input class="input atk-dmg-input" ${f.attr}="damage" value="${esc(atk.damage)}" placeholder="1d8+2" /></label>
         <div class="atk-rolls">
           <button class="btn btn-xs btn-gold atk-main" ${f.rollAttr}="${idx}" title="Кинути влучання${hasDmg ? " і шкоду" : ""} (з перевагою/перешкодою, якщо вона обрана)">⚔ ${fmtMod(bonus)}${hasDmg ? ` · ${esc(damage)}` : ""}</button>
@@ -714,7 +753,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
     <details class="card accordion" data-section="attacks" ${openSec.attacks ? "open" : ""}>
       <summary>Атаки та Зброя</summary>
       <div class="attacks-list">
-        ${(c.attacks || []).map((atk, idx) => renderAttackBlock(idx, atk, PC_ATTACK_FIELDS)).join("")}
+        ${(c.attacks || []).map((atk, idx) => renderAttackBlock(idx, atk, PC_ATTACK_FIELDS, c)).join("")}
       </div>
       <button class="btn btn-xs" style="margin-top:6px" data-act="add-atk">+ Додати атаку</button>
     </details>
@@ -970,8 +1009,29 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
     row.querySelectorAll("[data-atk-field]").forEach((input) => {
       input.addEventListener("change", () => {
         const f = input.dataset.atkField;
-        const value = f === "bonus" ? parseInt(input.value, 10) || 0 : input.value;
-        saveChar((cur) => ({ attacks: cur.attacks.map((atk, i) => (i === idx ? { ...atk, [f]: value } : atk)) }));
+        saveChar((cur) => ({
+          attacks: cur.attacks.map((atk, i) => {
+            if (i !== idx) return atk;
+            if (f === "ability") {
+              const nextAbility = input.value;
+              const prevAbility = atk.ability || "manual";
+              if (nextAbility === "manual") {
+                return { ...atk, ability: "manual", bonus: computeAttackBonus(cur, atk) };
+              }
+              return {
+                ...atk,
+                ability: nextAbility,
+                prof: atk.prof !== undefined ? atk.prof : true,
+                bonus: prevAbility === "manual" ? 0 : (Number(atk.bonus) || 0),
+              };
+            }
+            if (f === "prof") {
+              return { ...atk, prof: input.checked };
+            }
+            const value = f === "bonus" ? parseInt(input.value, 10) || 0 : input.value;
+            return { ...atk, [f]: value };
+          }),
+        }));
       });
     });
   });
@@ -982,7 +1042,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
       const atk = cur.attacks[parseInt(btn.dataset.atkRoll, 10)];
       if (!atk) return;
       const { hit, dmg } = rollAttack({
-        name: atk.name, bonus: atk.bonus, damage: atk.damage,
+        name: atk.name, bonus: computeAttackBonus(cur, atk), damage: atk.damage,
         mode: uiState.rollMode || "normal", roller: cur.name || snap.playerName, labelPrefix: `${cur.name}: `,
       });
       await store.recordRoll(hit);
@@ -992,8 +1052,10 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
 
   container.querySelectorAll("[data-atk-hit]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const atk = live().attacks[parseInt(btn.dataset.atkHit, 10)];
-      doRoll(`1d20${fmtMod(Number(atk.bonus) || 0)}`, `Атака: ${atk.name}`);
+      const cur = live();
+      const atk = cur.attacks[parseInt(btn.dataset.atkHit, 10)];
+      if (!atk) return;
+      doRoll(`1d20${fmtMod(computeAttackBonus(cur, atk))}`, `Атака: ${atk.name}`);
     });
   });
 
@@ -1013,7 +1075,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
 
   container.querySelector('[data-act="add-atk"]')?.addEventListener("click", () => {
     saveChar((cur) => ({
-      attacks: [...(cur.attacks || []), { name: "Нова атака", bonus: prof, damage: "1d6", type: "" }],
+      attacks: [...(cur.attacks || []), { name: "Нова атака", ability: "str", prof: true, bonus: 0, damage: "1d6", type: "" }],
     }));
   });
 
