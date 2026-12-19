@@ -608,6 +608,7 @@ class BridgeClient {
           roller: payload.roller || store.playerName || "ГМ",
           mode: payload.mode || "normal",
           secret: Boolean(payload.secret),
+          minTotal: payload.minTotal ?? null,
         });
         await store.recordRoll(res);
         return res;

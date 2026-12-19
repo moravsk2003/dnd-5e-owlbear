@@ -62,14 +62,21 @@ export const SKILLS = [
 ];
 
 export const CONDITIONS = [
-  "Отруєний",
-  "Приголомшений",
-  "Збитий з ніг",
-  "Концентрація",
-  "Сліпий",
-  "Скований",
   "Без свідомості",
+  "Глухий",
+  "Захоплений",
+  "Збитий з ніг",
+  "Зляканий",
+  "Концентрація",
   "Невидимий",
+  "Недієздатний",
+  "Окам'янілий",
+  "Отруєний",
+  "Очарований",
+  "Паралізований",
+  "Приголомшений",
+  "Скований",
+  "Сліпий",
 ];
 
 export function abilityMod(score) {
@@ -114,7 +121,7 @@ export function createEmptyCharacter(overrides = {}) {
     saves: { str: true, dex: false, con: true, int: false, wis: false, cha: false },
     skills: {}, // 0 = none, 1 = prof, 2 = expertise
     attacks: [
-      { name: "Довгий меч", ability: "str", prof: true, bonus: 0, damage: "1d8+2", type: "рублячий" },
+      { name: "Довгий меч", ability: "melee", prof: true, bonus: 0, damage: "1d8", type: "рублячий" },
     ],
     spellSlots: {
       1: { max: 0, used: 0 },
@@ -262,7 +269,7 @@ export const NPC_TEMPLATES = {
     maxHp: 22,
     speed: "20 фт.",
     abilities: { str: 13, dex: 6, con: 16, int: 3, wis: 6, cha: 5 },
-    skillsText: "Рятувальний кидок СТА +0; Імунітет: отрута",
+    skillsText: "Рятувальний кидок МУД +0; Імунітет: отрута",
     traits: "Стійкість нежиті: при падінні до 0 ХП кидок СТА СЛ 5 + шкода (не крит/світло), щоб залишитись із 1 ХП.",
     actions: [
       { name: "Удар", hit: 3, damage: "1d6+1", note: "дроблячий" },
@@ -1072,19 +1079,45 @@ class HubStore {
     const current = this.characters[id];
     if (!current) throw new Error("Цього героя вже видалено.");
     this._requireEdit(current);
+    const prevHp = Number(current.hp) || 0;
     const changes = typeof patch === "function" ? patch(current) : patch;
     const next = { ...current, ...changes };
     if (changes.hp > 0 && changes.deathSaves === undefined) next.deathSaves = { success: 0, fail: 0 };
-    return this._putCharacter(next);
+    const saved = await this._putCharacter(next);
+    const nextHp = Number(next.hp) || 0;
+    if (
+      this.isGM &&
+      !this.passive &&
+      !this._isCombatForeign() &&
+      ((prevHp > 0 && nextHp <= 0) || (prevHp <= 0 && nextHp > 0))
+    ) {
+      const entry = this.gm.combat.entries.find((e) => e.kind === "pc" && e.refId === id);
+      if (entry) await this._syncUnconscious(entry.id, nextHp);
+    }
+    return saved;
   }
 
-  async changeCharacterHp(id, delta) {
+  async changeCharacterHp(id, delta, options = {}) {
     return this.patchCharacter(id, (c) => {
       const hp = Number(c.hp) || 0;
+      const maxHp = Number(c.maxHp) || 0;
       const temp = Number(c.tempHp) || 0;
-      if (delta >= 0) return { hp: Math.max(hp, Math.min(Number(c.maxHp) || 0, hp + delta)) };
-      const absorbed = Math.min(temp, -delta);
-      return { hp: Math.max(0, hp + delta + absorbed), tempHp: temp - absorbed };
+      if (delta >= 0) return { hp: Math.max(hp, Math.min(maxHp, hp + delta)) };
+      const dmg = -delta;
+      const absorbed = Math.min(temp, dmg);
+      const hpDmg = dmg - absorbed;
+      const nextHp = Math.max(0, hp - hpDmg);
+      const patch = { hp: nextHp, tempHp: temp - absorbed };
+      if (hpDmg > 0 && maxHp > 0 && hpDmg - hp >= maxHp) {
+        // Massive damage (PHB p. 197): instant death
+        patch.deathSaves = { success: 0, fail: 3 };
+      } else if (hp <= 0 && hpDmg > 0) {
+        // Taking damage at 0 HP (PHB p. 197): 1 death save fail, 2 on a crit
+        const saves = { success: 0, fail: 0, ...c.deathSaves };
+        const addFail = options.isCrit ? 2 : 1;
+        patch.deathSaves = { ...saves, fail: Math.min(3, saves.fail + addFail) };
+      }
+      return patch;
     });
   }
 
@@ -1135,9 +1168,16 @@ class HubStore {
     const entry = this._soleEntryOf(merged.id);
     const patch = {};
     if (entry && (hpChanged || existing?.ac !== merged.ac)) {
-      this._setCombat(
-        updateEntry(this.gm.combat, entry.id, { hp: merged.hp, maxHp: merged.maxHp, ac: merged.ac })
-      );
+      const entryPatch = { hp: merged.hp, maxHp: merged.maxHp, ac: merged.ac };
+      if (hpChanged) {
+        const conds = Array.isArray(entry.conditions) ? entry.conditions : [];
+        if (merged.hp <= 0 && !conds.includes("Без свідомості")) {
+          entryPatch.conditions = [...conds, "Без свідомості"];
+        } else if (merged.hp > 0 && conds.includes("Без свідомості")) {
+          entryPatch.conditions = conds.filter((cond) => cond !== "Без свідомості");
+        }
+      }
+      this._setCombat(updateEntry(this.gm.combat, entry.id, entryPatch));
       patch[KEY_COMBAT] = this._combatForPlayers();
     }
     const saved = this._commitGm(patch);
@@ -1200,13 +1240,17 @@ class HubStore {
   _liveEntry(entry) {
     if (entry.kind === "pc" && entry.refId && this.characters[entry.refId]) {
       const c = this.characters[entry.refId];
+      const hp = Number(c.hp) || 0;
+      const rawConds = Array.isArray(entry.conditions) ? entry.conditions : [];
+      const conditions = hp > 0 ? rawConds.filter((cond) => cond !== "Без свідомості") : rawConds;
       return {
         ...entry,
         name: c.name,
-        hp: Number(c.hp) || 0,
+        hp,
         maxHp: Number(c.maxHp) || 0,
         ac: Number(c.ac) || 0,
         faction: c.faction || entry.faction || "party",
+        conditions,
       };
     }
     if (entry.kind === "npc" && entry.refId && this.gm.npcs[entry.refId] && !entry.ownFaction) {
@@ -1214,6 +1258,19 @@ class HubStore {
       return { ...entry, faction: n.faction || entry.faction || "monsters" };
     }
     return entry;
+  }
+
+  async _syncUnconscious(entryId, nextHp) {
+    if (!this.isGM || this.passive || this._isCombatForeign()) return;
+    const entry = this.gm.combat.entries.find((e) => e.id === entryId);
+    if (!entry) return;
+    const conds = Array.isArray(entry.conditions) ? entry.conditions : [];
+    const has = conds.includes("Без свідомості");
+    if (nextHp <= 0 && !has) {
+      await this.patchEntry(entryId, { conditions: [...conds, "Без свідомості"] });
+    } else if (nextHp > 0 && has) {
+      await this.patchEntry(entryId, { conditions: conds.filter((c) => c !== "Без свідомості") });
+    }
   }
 
   _currentCombat() {
@@ -1371,19 +1428,29 @@ class HubStore {
     return { shown: true };
   }
 
+  _resolveFactionId(id) {
+    if (id === "enemy" && !this.gm.factions.groups.some((g) => g.id === "enemy")) {
+      return "monsters";
+    }
+    return id;
+  }
+
   getFaction(id) {
+    const resolved = this._resolveFactionId(id);
     return (
-      this.gm.factions.groups.find((g) => g.id === id) || {
-        id: id || "neutral",
-        name: id || "Нейтральні",
+      this.gm.factions.groups.find((g) => g.id === resolved) || {
+        id: resolved || "neutral",
+        name: resolved || "Нейтральні",
         color: "#8e96b0",
       }
     );
   }
 
   areFactionsHostile(a, b) {
-    if (!a || !b || a === b || a === "neutral" || b === "neutral") return false;
-    return this.gm.factions.hostilePairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+    const fa = this._resolveFactionId(a);
+    const fb = this._resolveFactionId(b);
+    if (!fa || !fb || fa === fb || fa === "neutral" || fb === "neutral") return false;
+    return this.gm.factions.hostilePairs.some(([x, y]) => (x === fa && y === fb) || (x === fb && y === fa));
   }
 
   async updateFactions(patchOrFn) {
@@ -1412,12 +1479,14 @@ class HubStore {
   }
 
   async toggleFactionHostility(a, b) {
-    if (!a || !b || a === b || a === "neutral" || b === "neutral") return this.gm.factions;
+    const fa = this._resolveFactionId(a);
+    const fb = this._resolveFactionId(b);
+    if (!fa || !fb || fa === fb || fa === "neutral" || fb === "neutral") return this.gm.factions;
     return this.updateFactions((cur) => {
-      const exists = cur.hostilePairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+      const exists = cur.hostilePairs.some(([x, y]) => (x === fa && y === fb) || (x === fb && y === fa));
       const hostilePairs = exists
-        ? cur.hostilePairs.filter(([x, y]) => !((x === a && y === b) || (x === b && y === a)))
-        : [...cur.hostilePairs, [a, b]];
+        ? cur.hostilePairs.filter(([x, y]) => !((x === fa && y === fb) || (x === fb && y === fa)))
+        : [...cur.hostilePairs, [fa, fb]];
       return { hostilePairs };
     });
   }
@@ -1431,14 +1500,17 @@ class HubStore {
     );
   }
 
-  /** change: { delta } or { hp }. Heroes and single monsters are updated together with their sheet. */
-  async changeEntryHp(entryId, { delta, hp }) {
+  /** change: { delta, isCrit } or { hp }. Heroes and single monsters are updated together with their sheet. */
+  async changeEntryHp(entryId, { delta, hp, isCrit = false }) {
     this._requireGM();
     const entry = this._entry(entryId);
     if (!entry) throw new Error(`Учасника бою не знайдено: ${entryId}`);
     if (entry.kind === "pc" && this.characters[entry.refId]) {
-      if (delta !== undefined) await this.changeCharacterHp(entry.refId, delta);
-      else await this.patchCharacter(entry.refId, { hp: Math.max(0, hp) });
+      const updated =
+        delta !== undefined
+          ? await this.changeCharacterHp(entry.refId, delta, { isCrit })
+          : await this.patchCharacter(entry.refId, { hp: Math.max(0, hp) });
+      await this._syncUnconscious(entryId, Number(updated.hp) || 0);
       return this._currentCombat();
     }
     const nextHp = delta !== undefined ? Math.max(0, Math.min(entry.maxHp, entry.hp + delta)) : Math.max(0, hp);
@@ -1446,9 +1518,10 @@ class HubStore {
       await this.patchNpc(entry.refId, { hp: nextHp, maxHp: entry.maxHp });
       return this._currentCombat();
     }
-    const saved = this.patchEntry(entryId, { hp: nextHp });
+    await this.patchEntry(entryId, { hp: nextHp });
+    await this._syncUnconscious(entryId, nextHp);
     this._hpChanged({ kind: entry.kind, entry: this._entry(entryId) });
-    return saved;
+    return this._currentCombat();
   }
 
   // --- Rolls ---

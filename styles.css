@@ -1703,6 +1703,9 @@ body.dice-view .resize-grip {
 .atk-mini .input-xxs {
   width: 46px;
 }
+.atk-mini .atk-extra-input {
+  width: 38px;
+}
 .atk-ability-sel {
   padding: 3px 4px;
   font-size: 11px;

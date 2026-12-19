@@ -51,12 +51,23 @@ function parseTerms(formula) {
   return terms;
 }
 
+/** D&D 5e: any mix of advantage and disadvantage cancels out to a normal roll. */
+export function combineRollModes(...modes) {
+  const hasAdv = modes.includes("adv");
+  const hasDis = modes.includes("dis");
+  if (hasAdv && hasDis) return "normal";
+  if (hasAdv) return "adv";
+  if (hasDis) return "dis";
+  return "normal";
+}
+
 export function rollFormula(rawFormula, options = {}) {
   const {
     label = "Кидок",
     roller = "Гравець",
     mode = "normal", // "normal" | "adv" | "dis"
     secret = false,
+    minTotal = null,
   } = options;
 
   const formula = normalizeFormula(rawFormula);
@@ -130,7 +141,11 @@ export function rollFormula(rawFormula, options = {}) {
     }
   });
 
-  const breakdown = parts.join(" ").replace(/^\+\s*/, "");
+  let breakdown = parts.join(" ").replace(/^\+\s*/, "");
+  if (minTotal !== null && minTotal !== undefined && Number.isFinite(Number(minTotal)) && total < Number(minTotal)) {
+    total = Number(minTotal);
+    breakdown = `${breakdown} (мін. ${total})`;
+  }
 
   return {
     id: crypto.randomUUID ? crypto.randomUUID() : `roll_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -170,6 +185,7 @@ export function rollAttack({ name, bonus, damage, mode = "normal", roller, label
     label: `${labelPrefix}Шкода${hit.isCrit ? " (КРИТ!)" : ""}: ${name}`,
     roller,
     secret,
+    minTotal: 0,
   });
   // The toast shows both numbers together
   dmg.attackOf = { total: hit.total, breakdown: hit.breakdown, isCrit: hit.isCrit, isFumble: hit.isFumble, mode: hit.mode };

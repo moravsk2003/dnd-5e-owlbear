@@ -11,7 +11,7 @@ import {
 import { findFreeSheetToken, syncEntryBar, syncAllCombatTokenBars } from "./token-bars.js";
 import { store, NS, abilityMod, fmtMod, CONDITIONS } from "./store.js";
 import { bridge } from "./bridge.js";
-import { autoCombat } from "./auto-combat.js";
+import { autoCombat, applyAiDamage, getAiHits } from "./auto-combat.js";
 import { hpClass } from "./sheets.js";
 
 function esc(str) {
@@ -163,29 +163,64 @@ function renderAutoCombatCard(snap, uiState) {
   `;
 }
 
+function renderAiAttackLine(actionName, targetName, targetAc, hitData) {
+  const atk = hitData.attackRoll;
+  if (!atk) return "";
+  const isAutoCrit = Boolean(hitData.autoCrit);
+  const isCrit = Boolean(hitData.isCrit || isAutoCrit || atk.isCrit);
+  const modeBadge =
+    hitData.rollMode === "adv"
+      ? `<span class="badge">Перевага</span>`
+      : hitData.rollMode === "dis"
+        ? `<span class="badge">Перешкода</span>`
+        : "";
+  const verdict = isAutoCrit
+    ? `<span class="badge badge-green">АВТО-КРИТ!</span>`
+    : isCrit
+      ? `<span class="badge badge-green">КРИТ!</span>`
+      : atk.isFumble
+        ? `<span class="badge badge-danger">Провал 1</span>`
+        : hitData.hit === true
+          ? `<span class="badge badge-green">Влучив</span>`
+          : hitData.hit === false
+            ? `<span class="badge badge-danger">Промах</span>`
+            : "";
+  const effDmg =
+    hitData.effectiveDamage !== undefined
+      ? Math.max(0, Number(hitData.effectiveDamage) || 0)
+      : hitData.damageRoll
+        ? Math.max(0, Number(hitData.damageRoll.total) || 0)
+        : null;
+  const defTag = hitData.defenseTag ? ` <span class="tag">${esc(hitData.defenseTag)}</span>` : "";
+  const dmgPart = effDmg !== null && hitData.hit ? ` • шкода <b>${effDmg}</b>${defTag}` : "";
+  return `<div class="ai-roll-line"><strong>${esc(actionName || "Атака")}</strong> → ${esc(targetName || "Ціль")}${targetAc ? ` (КБ ${targetAc})` : ""}: кидок <b>${atk.total}</b> ${modeBadge} ${verdict}${dmgPart}</div>`;
+}
+
 function renderLastAiTurnCard(ai) {
   if (!ai) return "";
   const moveStr = ai.moved
     ? `<span>Пересунувся: (${ai.moved.from[0]}, ${ai.moved.from[1]}) → (${ai.moved.to[0]}, ${ai.moved.to[1]})</span>`
     : "";
-  const atk = ai.attackRoll;
-  const dmg = ai.damageRoll;
-  let rollLine = "";
-  if (atk) {
-    const verdict = atk.isCrit
-      ? `<span class="badge badge-green">КРИТ!</span>`
-      : atk.isFumble
-        ? `<span class="badge badge-danger">Провал 1</span>`
-        : ai.hit === true
-          ? `<span class="badge badge-green">Влучив</span>`
-          : ai.hit === false
-            ? `<span class="badge badge-danger">Промах</span>`
-            : "";
-    rollLine = `<div class="ai-roll-line"><strong>${esc(ai.actionName || "Атака")}</strong> → ${esc(ai.targetName || "Ціль")}${ai.targetAc ? ` (КБ ${ai.targetAc})` : ""}: кидок <b>${atk.total}</b> ${verdict}${dmg ? ` • шкода <b>${dmg.total}</b>` : ""}</div>`;
+  let rollLines = "";
+  if (Array.isArray(ai.attacks) && ai.attacks.length > 0) {
+    rollLines = ai.attacks
+      .map((a, idx) =>
+        renderAiAttackLine(
+          ai.attacks.length > 1 ? `${ai.actionName || "Атака"} #${idx + 1}` : ai.actionName,
+          ai.targetName,
+          ai.targetAc,
+          a
+        )
+      )
+      .join("");
+  } else if (ai.attackRoll) {
+    rollLines = renderAiAttackLine(ai.actionName, ai.targetName, ai.targetAc, ai);
   }
-  const canApply = Boolean(ai.hit && dmg && !ai.applied && (ai.targetEntryId || ai.targetCharId));
+  const hits = getAiHits(ai);
+  const totalDmg = hits.reduce((sum, h) => sum + h.damage, 0);
+  const canApply = Boolean(hits.length > 0 && totalDmg > 0 && !ai.applied && (ai.targetEntryId || ai.targetCharId));
   const applyBtn = canApply
-    ? `<button class="btn btn-xs btn-danger" data-act="ai-apply-dmg">Застосувати −${dmg.total} ХП до ${esc(ai.targetName)}</button>`
+    ? `<button class="btn btn-xs btn-danger" data-act="ai-apply-dmg">Застосувати −${totalDmg} ХП до ${esc(ai.targetName)}</button>`
     : ai.applied
       ? `<span class="tag">Шкоду застосовано</span>`
       : "";
@@ -199,7 +234,7 @@ function renderLastAiTurnCard(ai) {
       ${ai.speech ? `<div class="ai-speech">«${esc(ai.speech)}»</div>` : ""}
       ${ai.tactic ? `<div class="muted" style="font-size:11px">${esc(ai.tactic)}</div>` : ""}
       ${moveStr ? `<div class="muted" style="font-size:11px">${moveStr}</div>` : ""}
-      ${rollLine}
+      ${rollLines}
       ${applyBtn ? `<div class="btn-row" style="margin-top:6px">${applyBtn}</div>` : ""}
     </div>
   `;
@@ -404,14 +439,8 @@ export function renderCombatTab(container, snap, { onOpenSheet, uiState = {}, re
 
   on('[data-act="ai-apply-dmg"]', "click", async () => {
     const ai = uiState.lastAiTurn;
-    if (!ai || !ai.damageRoll || ai.applied) return;
-    const dmg = Number(ai.damageRoll.total) || 0;
-    if (ai.targetEntryId) {
-      await store.changeEntryHp(ai.targetEntryId, { delta: -dmg });
-    } else if (ai.targetCharId) {
-      await store.changeCharacterHp(ai.targetCharId, -dmg);
-    }
-    ai.applied = true;
+    if (!ai || ai.applied) return;
+    await applyAiDamage(ai);
     rerender();
   });
 

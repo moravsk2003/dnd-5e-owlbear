@@ -1,6 +1,6 @@
 import OBR, { buildImage } from "./obr-sdk.js";
 import { defaultTokenUrl } from "./scene-images.js";
-import { rollFormula, rollAttack } from "./dice.js";
+import { rollFormula, rollAttack, combineRollModes } from "./dice.js";
 import { bridge } from "./bridge.js";
 import { syncTokenHpBar } from "./token-bars.js";
 import {
@@ -151,7 +151,12 @@ function resolveAttackAbility(sheet, atk) {
   const mode = atk?.ability || "manual";
   if (mode === "melee") return "str";
   if (mode === "ranged") return "dex";
-  if (mode === "spell") return sheet?.spellAbility || "int";
+  if (mode === "finesse") {
+    const strMod = abilityMod(sheet?.abilities?.str);
+    const dexMod = abilityMod(sheet?.abilities?.dex);
+    return dexMod > strMod ? "dex" : "str";
+  }
+  if (mode === "spell" || mode === "save") return sheet?.spellAbility || "int";
   return mode;
 }
 
@@ -160,66 +165,127 @@ function computeAttackBonus(sheet, atk) {
   if (mode === "manual" || !sheet) return Number(atk?.bonus) || 0;
   const abKey = resolveAttackAbility(sheet, atk);
   const mod = abilityMod(sheet.abilities?.[abKey]);
-  const isSimpleAuto = mode === "melee" || mode === "ranged" || mode === "spell";
-  const prof = isSimpleAuto || atk?.prof !== false ? profBonusForLevel(sheet.level) : 0;
+  const prof = atk?.prof !== false ? profBonusForLevel(sheet.level) : 0;
   const extra = Number(atk?.bonus) || 0;
   return mod + prof + extra;
+}
+
+function computeSaveDc(sheet, atk) {
+  if (!sheet) return 10;
+  const abKey = sheet.spellAbility || "int";
+  const mod = abilityMod(sheet.abilities?.[abKey]);
+  const prof = atk?.prof !== false ? profBonusForLevel(sheet.level) : 0;
+  const extra = Number(atk?.bonus) || 0;
+  return 8 + prof + mod + extra;
 }
 
 function computeAttackDamage(sheet, atk) {
   const raw = String(atk?.damage || "").trim();
   if (!raw || raw === "0" || !sheet) return raw;
   const mode = atk?.ability || "manual";
-  if (mode !== "melee" && mode !== "ranged" && mode !== "str" && mode !== "dex") {
+  if (mode !== "melee" && mode !== "ranged" && mode !== "finesse" && mode !== "str" && mode !== "dex") {
     return raw;
   }
   const abKey = resolveAttackAbility(sheet, atk);
   const mod = abilityMod(sheet.abilities?.[abKey]);
-  if (!mod) return raw;
+  const extra = Number(atk?.bonus) || 0;
+  const totalFlat = mod + extra;
   const compact = raw.replace(/\s+/g, "").replace(/[−–]/g, "-");
-  // Add ability mod only to pure dice formulas (e.g. "1d6", "1d4+1d6") so manual "+2" isn't doubled
+  // Flat damage (e.g. unarmed strike "1"): add ability + weapon bonus, min 0
+  if (/^\d+$/.test(compact)) {
+    return String(Math.max(0, parseInt(compact, 10) + totalFlat));
+  }
+  if (!totalFlat) return raw;
+  // Add flat bonus only to pure dice formulas (e.g. "1d6", "1d4+1d6") so manual "+2" isn't doubled
   if (/^\d*[dдк]\d+(?:\+\d*[dдк]\d+)*$/i.test(compact)) {
-    return `${compact}${mod > 0 ? `+${mod}` : mod}`;
+    return `${compact}${totalFlat > 0 ? `+${totalFlat}` : totalFlat}`;
   }
   return raw;
 }
 
-function getAttackRollMode(uiState, key, atk) {
+function getLocalAtkRollFlags(uiState, key) {
   const local = uiState?.atkRollModes?.[key];
-  if (local === "adv" || local === "dis") return local;
-  return uiState?.rollMode || "normal";
+  if (!local) return { adv: false, dis: false };
+  if (typeof local === "string") {
+    return { adv: local === "adv", dis: local === "dis" };
+  }
+  return { adv: Boolean(local.adv), dis: Boolean(local.dis) };
+}
+
+function getAttackRollMode(uiState, key) {
+  const local = getLocalAtkRollFlags(uiState, key);
+  return combineRollModes(
+    uiState?.rollMode || "normal",
+    local.adv ? "adv" : null,
+    local.dis ? "dis" : null
+  );
+}
+
+function singleHitDieFormula(raw) {
+  const m = String(raw || "").match(/[dдк]\s*(\d+)/i);
+  return m ? `1d${m[1]}` : "1d8";
 }
 
 function renderAttackBlock(idx, atk, f, sheet = null, uiState = null, modeKey = "") {
   const isPc = Boolean(sheet);
   const rawMode = isPc ? (atk?.ability || "manual") : "manual";
   const mode = rawMode === "str" ? "melee" : rawMode === "dex" ? "ranged" : rawMode;
-  const isSimpleAuto = mode === "melee" || mode === "ranged" || mode === "spell";
+  const isSave = isPc && mode === "save";
+  const isAuto = isPc && ["melee", "ranged", "finesse", "spell", "save"].includes(mode);
+  const isWeaponAuto = isPc && ["melee", "ranged", "finesse"].includes(mode);
   const bonus = isPc ? computeAttackBonus(sheet, atk) : (Number(atk[f.bonus]) || 0);
   const rawBonus = Number(atk[f.bonus]) || 0;
+  const saveDc = isPc ? computeSaveDc(sheet, atk) : 0;
   const computedDmg = isPc ? computeAttackDamage(sheet, atk) : String(atk.damage || "").trim();
   const hasDmg = computedDmg !== "" && computedDmg !== "0";
-  const prof = isPc ? profBonusForLevel(sheet.level) : 0;
-  const saveDcHint = isPc && mode === "spell"
-    ? ` · СЛ ${8 + prof + abilityMod(sheet.abilities?.[sheet.spellAbility || "int"])}`
-    : "";
-  const localRollMode = uiState?.atkRollModes?.[modeKey] || "";
-  const effectiveRollMode = localRollMode || uiState?.rollMode || "normal";
+  const saveDcHint = isPc && mode === "spell" ? ` · СЛ ${saveDc}` : "";
+  const localFlags = getLocalAtkRollFlags(uiState, modeKey);
+  const effectiveRollMode = getAttackRollMode(uiState, modeKey);
   const modeArrow = effectiveRollMode === "adv" ? " ↑" : effectiveRollMode === "dis" ? " ↓" : "";
 
   const pcHitControls = isPc ? `
     <select class="select select-xs atk-ability-sel" ${f.attr}="ability" title="Оберіть тип атаки — влучання і бонус до шкоди рахуються самі">
       <option value="melee" ${mode === "melee" ? "selected" : ""}>⚔ Ближня</option>
       <option value="ranged" ${mode === "ranged" ? "selected" : ""}>🏹 Дальня</option>
+      <option value="finesse" ${mode === "finesse" ? "selected" : ""}>🗡 Фехтув.</option>
       <option value="spell" ${mode === "spell" ? "selected" : ""}>✨ Закляття</option>
+      <option value="save" ${mode === "save" ? "selected" : ""}>🛡 Спас.</option>
       <option value="manual" ${mode === "manual" ? "selected" : ""}>Вручну</option>
     </select>
-    ${isSimpleAuto ? "" : `
+    ${isAuto ? `
+      <label class="atk-prof-chk" title="Володіння (додає бонус майстерності)">
+        <input type="checkbox" ${f.attr}="prof" ${atk?.prof !== false ? "checked" : ""} />
+        <span>Вол.</span>
+      </label>
+      <label class="atk-mini" title="Додатковий бонус (зброя +1, бонус атаки чи СЛ)"><span>±</span><input class="input input-xxs center atk-extra-input" type="number" ${f.attr}="${f.bonus}" value="${rawBonus}" /></label>
+    ` : `
       <label class="atk-mini"><span>Влуч.</span><input class="input input-xxs center" type="number" ${f.attr}="${f.bonus}" value="${rawBonus}" /></label>
     `}
   ` : `
     <label class="atk-mini"><span>Влуч.</span><input class="input input-xxs center" type="number" ${f.attr}="${f.bonus}" value="${bonus}" /></label>
   `;
+
+  const rollModeCheckboxes = isSave ? "" : `
+    <label class="atk-prof-chk" title="Кидати цю атаку з перевагою (з перешкодою взаємно скасовується)">
+      <input type="checkbox" data-atk-mode="adv" data-atk-mode-key="${esc(modeKey)}" ${localFlags.adv ? "checked" : ""} />
+      <span>Перев.</span>
+    </label>
+    <label class="atk-prof-chk" title="Кидати цю атаку з перешкодою (з перевагою взаємно скасовується)">
+      <input type="checkbox" data-atk-mode="dis" data-atk-mode-key="${esc(modeKey)}" ${localFlags.dis ? "checked" : ""} />
+      <span>Перешк.</span>
+    </label>
+  `;
+
+  const rollButtons = isSave
+    ? `
+      <button class="btn btn-xs btn-gold atk-main" ${f.rollAttr}="${idx}" title="Кинути шкоду для заклинання зі спаскидком (СЛ ${saveDc})">🛡 СЛ ${saveDc}${hasDmg ? ` · ${esc(computedDmg)}` : ""}</button>
+      ${hasDmg ? `<button class="btn btn-xs" ${f.dmgAttr}="${idx}" title="Лише шкода: ${esc(computedDmg)}">💥</button>` : ""}
+    `
+    : `
+      <button class="btn btn-xs btn-gold atk-main" ${f.rollAttr}="${idx}" title="Кинути влучання${hasDmg ? ` і шкоду (${esc(computedDmg)})` : ""}${saveDcHint}">⚔ ${fmtMod(bonus)}${modeArrow}${hasDmg ? ` · ${esc(computedDmg)}` : ""}</button>
+      <button class="btn btn-xs" ${f.hitAttr}="${idx}" title="Лише влучання (${fmtMod(bonus)}${modeArrow}${saveDcHint})">${ICON_TARGET}</button>
+      ${hasDmg ? `<button class="btn btn-xs" ${f.dmgAttr}="${idx}" title="Лише шкода: ${esc(computedDmg)}">💥</button>` : ""}
+    `;
 
   return `
     <div class="action-block atk-block" ${f.idxAttr}="${idx}" data-atk-mode-key="${esc(modeKey)}">
@@ -229,19 +295,10 @@ function renderAttackBlock(idx, atk, f, sheet = null, uiState = null, modeKey = 
       </div>
       <div class="atk-line atk-line-2">
         ${pcHitControls}
-        <label class="atk-mini"><span>${isPc && isSimpleAuto ? "Кубик" : "Шкода"}</span><input class="input atk-dmg-input" ${f.attr}="damage" value="${esc(atk.damage)}" placeholder="${isPc && isSimpleAuto ? "1d8" : "1d8+2"}" /></label>
-        <label class="atk-prof-chk" title="Кидати цю атаку з перевагою (кращий з 2d20)">
-          <input type="checkbox" data-atk-mode="adv" data-atk-mode-key="${esc(modeKey)}" ${localRollMode === "adv" ? "checked" : ""} />
-          <span>Перев.</span>
-        </label>
-        <label class="atk-prof-chk" title="Кидати цю атаку з перешкодою (гірший з 2d20)">
-          <input type="checkbox" data-atk-mode="dis" data-atk-mode-key="${esc(modeKey)}" ${localRollMode === "dis" ? "checked" : ""} />
-          <span>Перешк.</span>
-        </label>
+        <label class="atk-mini"><span>${isWeaponAuto ? "Кубик" : "Шкода"}</span><input class="input atk-dmg-input" ${f.attr}="damage" value="${esc(atk.damage)}" placeholder="${isWeaponAuto ? "1d8" : "1d8+2"}" /></label>
+        ${rollModeCheckboxes}
         <div class="atk-rolls">
-          <button class="btn btn-xs btn-gold atk-main" ${f.rollAttr}="${idx}" title="Кинути влучання${hasDmg ? ` і шкоду (${esc(computedDmg)})` : ""}${saveDcHint}">⚔ ${fmtMod(bonus)}${modeArrow}${hasDmg ? ` · ${esc(computedDmg)}` : ""}</button>
-          <button class="btn btn-xs" ${f.hitAttr}="${idx}" title="Лише влучання (${fmtMod(bonus)}${modeArrow}${saveDcHint})">${ICON_TARGET}</button>
-          ${hasDmg ? `<button class="btn btn-xs" ${f.dmgAttr}="${idx}" title="Лише шкода: ${esc(computedDmg)}">💥</button>` : ""}
+          ${rollButtons}
         </div>
       </div>
       <input class="input input-note" ${f.attr}="${f.note}" value="${esc(atk[f.note] || "")}" placeholder="${f.notePh}" />
@@ -599,12 +656,13 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
   const spellAtk = prof + spellMod;
   const rollMode = uiState.rollMode || "normal";
 
-  const doRoll = async (formula, label, modeOverride = null) => {
+  const doRoll = async (formula, label, modeOverride = null, extraOpts = {}) => {
     const res = rollFormula(formula, {
       label: `${c.name}: ${label}`,
       roller: c.name || snap.playerName,
       mode: modeOverride || rollMode,
       secret: false,
+      ...extraOpts,
     });
     await store.recordRoll(res);
     return res;
@@ -919,9 +977,9 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
       return;
     }
     const curConMod = abilityMod(cur.abilities?.con ?? 10);
-    const curHitDice = cur.hitDice || "1d8";
-    const res = await doRoll(`${curHitDice}${fmtMod(curConMod)}`, "Короткий відпочинок (лікування)");
-    const heal = Math.max(1, res.total);
+    const singleDie = singleHitDieFormula(cur.hitDice);
+    const res = await doRoll(`${singleDie}${fmtMod(curConMod)}`, "Короткий відпочинок (лікування)", "normal", { minTotal: 0 });
+    const heal = Math.max(0, res.total);
     await saveChar((s) => {
       const mHd = Math.max(1, Number(s.level) || 1);
       return {
@@ -941,14 +999,21 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
     const d20 = res.total;
     if (d20 === 20) {
       await saveChar({ hp: 1, deathSaves: { success: 0, fail: 0 } });
+      await notify(`${live().name}: натуральна 20! Відновлює 1 ХП і отямлюється!`, "SUCCESS");
       return;
     }
     const key = d20 >= 10 ? "success" : "fail";
     const add = d20 === 1 ? 2 : 1;
-    await saveChar((cur) => {
+    const updated = await saveChar((cur) => {
       const saves = { success: 0, fail: 0, ...cur.deathSaves };
       return { deathSaves: { ...saves, [key]: Math.min(3, saves[key] + add) } };
     });
+    const dsAfter = updated?.deathSaves || {};
+    if (dsAfter.fail >= 3) {
+      await notify(`${updated.name}: 3 провали рятунків від смерті — персонаж загинув!`, "ERROR");
+    } else if (dsAfter.success >= 3) {
+      await notify(`${updated.name}: 3 успіхи — персонаж стабілізований!`, "SUCCESS");
+    }
   });
 
   container.querySelectorAll("[data-ds-type]").forEach((pip) => {
@@ -1064,8 +1129,8 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
               return {
                 ...atk,
                 ability: nextAbility,
-                prof: true,
-                bonus: 0,
+                prof: atk.prof !== false,
+                bonus: Number(atk.bonus) || 0,
               };
             }
             if (f === "prof") {
@@ -1084,10 +1149,12 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
       const key = chk.dataset.atkModeKey;
       const modeVal = chk.dataset.atkMode;
       uiState.atkRollModes = uiState.atkRollModes || {};
-      if (chk.checked) {
-        uiState.atkRollModes[key] = modeVal;
-      } else if (uiState.atkRollModes[key] === modeVal) {
+      const next = getLocalAtkRollFlags(uiState, key);
+      next[modeVal] = chk.checked;
+      if (!next.adv && !next.dis) {
         delete uiState.atkRollModes[key];
+      } else {
+        uiState.atkRollModes[key] = next;
       }
       callbacks.rerender();
     });
@@ -1099,6 +1166,16 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
       const idx = parseInt(btn.dataset.atkRoll, 10);
       const atk = cur.attacks[idx];
       if (!atk) return;
+      if (atk.ability === "save") {
+        const saveDc = computeSaveDc(cur, atk);
+        const dmgFormula = computeAttackDamage(cur, atk);
+        if (dmgFormula && dmgFormula !== "0") {
+          await doRoll(dmgFormula, `${atk.name} (СЛ ${saveDc})`, "normal", { minTotal: 0 });
+        } else {
+          await notify(`${atk.name} — СЛ ряткидку: ${saveDc}`, "INFO");
+        }
+        return;
+      }
       const { hit, dmg } = rollAttack({
         name: atk.name, bonus: computeAttackBonus(cur, atk), damage: computeAttackDamage(cur, atk),
         mode: getAttackRollMode(uiState, `pc:${cur.id}:${idx}`), roller: cur.name || snap.playerName, labelPrefix: `${cur.name}: `,
@@ -1123,7 +1200,7 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
       const cur = live();
       const atk = cur.attacks[parseInt(btn.dataset.atkDmg, 10)];
       if (!atk) return;
-      doRoll(computeAttackDamage(cur, atk) || "1d6", `Шкода: ${atk.name}`);
+      doRoll(computeAttackDamage(cur, atk) || "1d6", `Шкода: ${atk.name}`, "normal", { minTotal: 0 });
     });
   });
 
@@ -1317,12 +1394,13 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
   const npcChat = (uiState.npcChats || {})[n.id] || [];
   const npcAiBusy = uiState.npcAiBusyId === n.id;
 
-  const doRoll = async (formula, label, modeOverride = null) => {
+  const doRoll = async (formula, label, modeOverride = null, extraOpts = {}) => {
     const res = rollFormula(formula, {
       label: `${n.name}: ${label}`,
       roller: n.name,
       mode: modeOverride || uiState.rollMode || "normal",
       secret: secretRoll,
+      ...extraOpts,
     });
     await store.recordRoll(res);
   };
@@ -1575,10 +1653,12 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
       const key = chk.dataset.atkModeKey;
       const modeVal = chk.dataset.atkMode;
       uiState.atkRollModes = uiState.atkRollModes || {};
-      if (chk.checked) {
-        uiState.atkRollModes[key] = modeVal;
-      } else if (uiState.atkRollModes[key] === modeVal) {
+      const next = getLocalAtkRollFlags(uiState, key);
+      next[modeVal] = chk.checked;
+      if (!next.adv && !next.dis) {
         delete uiState.atkRollModes[key];
+      } else {
+        uiState.atkRollModes[key] = next;
       }
       callbacks.rerender();
     });
@@ -1613,7 +1693,7 @@ export function renderNpcsTab(container, snap, uiState, callbacks) {
   container.querySelectorAll("[data-npc-dmg]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const act = live().actions[parseInt(btn.dataset.npcDmg, 10)];
-      doRoll(act.damage || "1d6", `Шкода: ${act.name}`);
+      doRoll(act.damage || "1d6", `Шкода: ${act.name}`, "normal", { minTotal: 0 });
     });
   });
 

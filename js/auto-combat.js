@@ -31,9 +31,54 @@ function stillFighting(entry, snap) {
   return entry.kind === "pc" ? !isPcDead(entry, snap) : isAlive(entry);
 }
 
+const INCAPACITATING_CONDITIONS = new Set([
+  "Без свідомості",
+  "Паралізований",
+  "Приголомшений",
+  "Недієздатний",
+  "Окам'янілий",
+]);
+
 function isIncapacitated(entry) {
   const conds = entry?.conditions || [];
-  return !isAlive(entry) || conds.includes("Паралізований") || conds.includes("Приголомшений");
+  return !isAlive(entry) || conds.some((c) => INCAPACITATING_CONDITIONS.has(c));
+}
+
+export function getAiHits(aiData) {
+  if (!aiData) return [];
+  if (Array.isArray(aiData.attacks) && aiData.attacks.length > 0) {
+    return aiData.attacks
+      .filter((a) => a && a.hit && (a.effectiveDamage !== undefined || a.damageRoll))
+      .map((a) => ({
+        damage: Math.max(0, Number(a.effectiveDamage ?? a.damageRoll?.total) || 0),
+        isCrit: Boolean(a.isCrit || a.autoCrit || a.attackRoll?.isCrit),
+      }));
+  }
+  if (aiData.hit && (aiData.effectiveDamage !== undefined || aiData.damageRoll)) {
+    return [
+      {
+        damage: Math.max(0, Number(aiData.effectiveDamage ?? aiData.damageRoll?.total) || 0),
+        isCrit: Boolean(aiData.autoCrit || aiData.attackRoll?.isCrit),
+      },
+    ];
+  }
+  return [];
+}
+
+export async function applyAiDamage(aiData) {
+  if (!aiData || aiData.applied || (!aiData.targetEntryId && !aiData.targetCharId)) return false;
+  const hits = getAiHits(aiData);
+  if (hits.length === 0) return false;
+  for (const h of hits) {
+    if (h.damage <= 0) continue;
+    if (aiData.targetEntryId) {
+      await store.changeEntryHp(aiData.targetEntryId, { delta: -h.damage, isCrit: h.isCrit });
+    } else if (aiData.targetCharId) {
+      await store.changeCharacterHp(aiData.targetCharId, -h.damage, { isCrit: h.isCrit });
+    }
+  }
+  aiData.applied = true;
+  return true;
 }
 
 function uniqueNpcName(baseName, takenNames) {
@@ -382,20 +427,8 @@ class AutoCombatController {
       if (this.uiState) this.uiState.lastAiTurn = aiData;
       this.consecutiveErrors = 0;
 
-      if (factions.autoDamage && aiData.hit && aiData.damageRoll && (aiData.targetEntryId || aiData.targetCharId)) {
-        const dmg = Number(aiData.damageRoll.total) || 0;
-        if (aiData.targetEntryId) {
-          const updated = await store.changeEntryHp(aiData.targetEntryId, { delta: -dmg });
-          const tgt = updated.entries.find((e) => e.id === aiData.targetEntryId);
-          if (tgt && tgt.hp <= 0 && !(tgt.conditions || []).includes("Без свідомості")) {
-            await store.patchEntry(tgt.id, (e) => ({
-              conditions: [...new Set([...(e.conditions || []), "Без свідомості"])],
-            }));
-          }
-        } else if (aiData.targetCharId) {
-          await store.changeCharacterHp(aiData.targetCharId, -dmg);
-        }
-        aiData.applied = true;
+      if (factions.autoDamage) {
+        await applyAiDamage(aiData);
       }
 
       if (this.uiState) this.uiState.aiBusyEntryId = null;
