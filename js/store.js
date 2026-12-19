@@ -9,17 +9,26 @@ import {
   stepTurn,
   updateEntry,
 } from "./combat-logic.js";
-import { unzipSheetTexts, zipSheetTexts } from "./text-zip.js";
+import {
+  textChecksum,
+  unzipSheetTexts,
+  unzipText,
+  zipText,
+} from "./text-zip.js";
+import { textSync } from "./text-sync.js";
 
 export const NS = "ua.dnd.hub";
 const KEY_COMBAT = `${NS}/combat`;
 const KEY_ROLLS = `${NS}/rolls`;
 const KEY_HANDOUTS = `${NS}/handouts`;
 const KEY_ASSET_BASE = `${NS}/assetBase`;
+const KEY_TEXT_TOKEN = `${NS}/textToken`;
 const CHANNEL_ROLL = `${NS}/roll-event`;
 const CHANNEL_HANDOUT = `${NS}/handout-show`;
 const CHANNEL_COMBAT_JOIN = `${NS}/combat-join`;
 const CHANNEL_NPC_SAY = `${NS}/npc-say`;
+const GH_TOKEN_PREFIX = "https://moravsk2003.github.io/dnd-5e-owlbear/media/tokens/";
+const HANDOUT_ZIP_THRESHOLD = 200;
 
 // Used by older versions. Now every hero has its own key and GM data is not kept in the room.
 const KEY_CHARACTERS = `${NS}/characters`;
@@ -340,6 +349,85 @@ const charKey = (id) => `${CHAR_PREFIX}${id}`;
 
 const byteLength = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
 
+/** Shallow-merges `patch` into `base`, deleting keys whose value is `undefined`. */
+function mergeMeta(base, patch) {
+  const out = { ...(base || {}) };
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (v === undefined) delete out[k];
+    else out[k] = v;
+  }
+  return out;
+}
+
+function generateTextToken() {
+  const bytes = new Uint8Array(12);
+  if (globalThis.crypto?.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function computeTextHash(c) {
+  const s = String(c?.spells ?? "");
+  const i = String(c?.inventory ?? "");
+  const n = String(c?.notes ?? "");
+  if (!s && !i && !n) return "";
+  return textChecksum(JSON.stringify({ s, i, n }));
+}
+
+function shortenTokenAsset(url) {
+  const str = String(url || "");
+  if (str.startsWith(GH_TOKEN_PREFIX)) return `@gh/${str.slice(GH_TOKEN_PREFIX.length)}`;
+  return str;
+}
+
+function expandTokenAsset(url) {
+  const str = String(url || "");
+  if (str.startsWith("@gh/")) return `${GH_TOKEN_PREFIX}${str.slice(4)}`;
+  return str;
+}
+
+function packSharedHandouts(map) {
+  const out = {};
+  for (const [id, h] of Object.entries(map || {})) {
+    if (!h || typeof h !== "object") continue;
+    const copy = { ...h };
+    const body = typeof copy.body === "string" ? copy.body : "";
+    if (body.length > HANDOUT_ZIP_THRESHOLD && !copy.hz) {
+      try {
+        const hz = zipText(body);
+        if (unzipText(hz) === body) {
+          copy.hz = hz;
+          delete copy.body;
+        }
+      } catch {
+        // leave plain body if compression fails
+      }
+    }
+    out[id] = copy;
+  }
+  return out;
+}
+
+function unpackSharedHandouts(map) {
+  const out = {};
+  for (const [id, h] of Object.entries(map || {})) {
+    if (!h || typeof h !== "object") continue;
+    const copy = { ...h };
+    if (copy.hz && !copy.body) {
+      try {
+        copy.body = unzipText(copy.hz);
+      } catch (err) {
+        console.warn(`Failed to unpack handout ${id}:`, err);
+      }
+    }
+    out[id] = copy;
+  }
+  return out;
+}
+
 /** Field values that are not worth storing in the room: they are filled back in on reading. */
 const NEUTRAL_FIELDS = {
   tempHp: 0,
@@ -366,32 +454,89 @@ function pickTruthy(obj) {
   return Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => v));
 }
 
+/** Packs only the compact hero core into `OBR.room`; heavy texts live in `textSync`. */
 function packCharacter(c) {
   const slim = {
     ...c,
+    tokenAsset: shortenTokenAsset(c.tokenAsset),
     saves: pickTruthy(c.saves),
     skills: pickTruthy(c.skills),
     coins: pickTruthy(c.coins),
     spellSlots: Object.fromEntries(Object.entries(c.spellSlots || {}).filter(([, s]) => s?.max || s?.used)),
   };
+  delete slim.id;
+  delete slim.spells;
+  delete slim.inventory;
+  delete slim.notes;
+  delete slim.z;
+  delete slim.textsUpdatedAt;
+  delete slim._tv;
+  delete slim._th;
   for (const [key, neutral] of Object.entries(NEUTRAL_FIELDS)) {
     if (slim[key] === undefined || JSON.stringify(slim[key]) === JSON.stringify(neutral)) delete slim[key];
   }
-  return zipSheetTexts(slim);
+  const tv = Number(c.textsUpdatedAt ?? c._tv) || 0;
+  const th = typeof c._th === "string" && c._th ? c._th : computeTextHash(c);
+  if (tv > 0) slim.tv = tv;
+  if (th) slim.th = th;
+  return slim;
+}
+
+function hasInlineTexts(stored) {
+  if (!stored || typeof stored !== "object") return false;
+  return Boolean(stored.z || stored.spells || stored.inventory || stored.notes);
 }
 
 function unpackCharacter(stored, id) {
-  const packed = unzipSheetTexts(stored);
+  const packed = unzipSheetTexts(stored || {});
   const base = createEmptyCharacter({ id });
+  const inlineSpells = typeof packed.spells === "string" ? packed.spells : "";
+  const inlineInv = typeof packed.inventory === "string" ? packed.inventory : "";
+  const inlineNotes = typeof packed.notes === "string" ? packed.notes : "";
+  const hasInline = Boolean(inlineSpells || inlineInv || inlineNotes);
+  const packedTv = Number(packed.tv) || 0;
+  const inlineTv = hasInline ? packedTv || Number(packed.updatedAt) || 1 : packedTv;
+  const packedTh = typeof packed.th === "string" ? packed.th : "";
+
+  if (hasInline) {
+    textSync.ingest(
+      id,
+      {
+        spells: inlineSpells,
+        inventory: inlineInv,
+        notes: inlineNotes,
+        tv: inlineTv,
+        th: packedTh || computeTextHash({ spells: inlineSpells, inventory: inlineInv, notes: inlineNotes }),
+      },
+      { persist: true, notify: false }
+    );
+  }
+
+  const cached = textSync.get(id);
+  const useCache = Boolean(cached && (!hasInline || cached.tv >= inlineTv));
+  const spells = useCache ? cached.spells : inlineSpells;
+  const inventory = useCache ? cached.inventory : inlineInv;
+  const notes = useCache ? cached.notes : inlineNotes;
+  const textsUpdatedAt = Math.max(packedTv, cached?.tv || 0, hasInline ? inlineTv : 0);
+  const th = packedTh || (useCache ? cached.th : computeTextHash({ spells, inventory, notes }));
+
+  const { tv: _dropTv, th: _dropTh, z: _dropZ, ...rest } = packed;
   return {
     ...base,
     ...structuredClone(NEUTRAL_FIELDS),
-    ...packed,
+    ...rest,
     id,
-    deathSaves: { success: 0, fail: 0, ...packed.deathSaves },
-    coins: { gp: 0, sp: 0, cp: 0, ...packed.coins },
-    spellSlots: { ...base.spellSlots, ...packed.spellSlots },
-    updatedAt: packed.updatedAt || 0,
+    tokenAsset: expandTokenAsset(rest.tokenAsset),
+    spells,
+    inventory,
+    notes,
+    textsUpdatedAt,
+    _tv: packedTv,
+    _th: th,
+    deathSaves: { success: 0, fail: 0, ...rest.deathSaves },
+    coins: { gp: 0, sp: 0, cp: 0, ...rest.coins },
+    spellSlots: { ...base.spellSlots, ...rest.spellSlots },
+    updatedAt: rest.updatedAt || 0,
   };
 }
 
@@ -552,6 +697,7 @@ class HubStore {
     this.publicHandouts = {};
     this.publicCombat = null;
     this.publicAssetBase = "";
+    this.roomTextToken = "";
     this.gm = emptyGmData();
 
     this.lastMeta = {};
@@ -654,11 +800,21 @@ class HubStore {
   _applyMetadata(meta) {
     if (!meta) return;
     this.lastMeta = meta;
+    if (typeof meta[KEY_TEXT_TOKEN] === "string" && meta[KEY_TEXT_TOKEN]) {
+      this.roomTextToken = meta[KEY_TEXT_TOKEN];
+    }
     this._applyCharacters(meta);
     this._applyRolls(meta[KEY_ROLLS]);
-    this.publicHandouts = meta[KEY_HANDOUTS] || {};
+    this.publicHandouts = unpackSharedHandouts(meta[KEY_HANDOUTS] || {});
     this.publicCombat = meta[KEY_COMBAT] || null;
     this.publicAssetBase = typeof meta[KEY_ASSET_BASE] === "string" ? meta[KEY_ASSET_BASE] : "";
+    textSync.setContext({
+      isGM: this.isGM,
+      passive: this.passive,
+      publicAssetBase: this.publicAssetBase,
+      textToken: this.roomTextToken,
+    });
+    textSync.ensureSynced(this.characters);
     if (this.isGM && !this.passive) {
       this._absorbLegacy(meta);
       this._yieldCombatIfTakenOver();
@@ -711,6 +867,16 @@ class HubStore {
 
   // --- Moving secrets of older versions out of the room ---
 
+  _hasInlineCharTexts(meta) {
+    return Object.entries(meta || {}).some(([k, v]) => k.startsWith(CHAR_PREFIX) && hasInlineTexts(v));
+  }
+
+  _hasUncompressedHandouts(meta) {
+    return Object.values(meta?.[KEY_HANDOUTS] || {}).some(
+      (h) => h && h.shared && typeof h.body === "string" && h.body.length > HANDOUT_ZIP_THRESHOLD && !h.hz
+    );
+  }
+
   _hasLegacy(meta) {
     return Boolean(
       meta[KEY_CHARACTERS] ||
@@ -718,6 +884,15 @@ class HubStore {
         meta[KEY_GM_NOTES] ||
         (meta[KEY_COMBAT] && meta[KEY_COMBAT].v !== 2) ||
         Object.values(meta[KEY_HANDOUTS] || {}).some((h) => h && !h.shared)
+    );
+  }
+
+  _needsRoomCleanup(meta) {
+    return Boolean(
+      this._hasLegacy(meta) ||
+        this._hasInlineCharTexts(meta) ||
+        this._hasUncompressedHandouts(meta) ||
+        (this.isGM && !meta[KEY_TEXT_TOKEN])
     );
   }
 
@@ -737,20 +912,71 @@ class HubStore {
     if (!this.gm.combat.entries.length) this.gm.combat = old.combat;
   }
 
-  /** Call only after the GM data has been saved on the GM's side. */
+  /** Migrates legacy keys, inline character texts, uncompressed handouts and missing textToken. */
   async stripLegacy() {
-    if (!OBR.isAvailable || !this.isGM || this.legacyStripping || !this._hasLegacy(this.lastMeta)) return;
-    if (!this.localSaveOk && !this.serverConnected) return;
+    if (!OBR.isAvailable || !this.isGM || this.passive || this.legacyStripping) return;
+    if (!this._needsRoomCleanup(this.lastMeta)) return;
     this.legacyStripping = true;
     try {
       const patch = {};
-      if (this.lastMeta[KEY_CHARACTERS]) {
-        for (const [id, c] of Object.entries(this.characters)) patch[charKey(id)] = packCharacter(c);
+      const canStripGmSecrets = this.localSaveOk || this.serverConnected;
+
+      if (!this.roomTextToken) {
+        this.roomTextToken = generateTextToken();
       }
-      patch[KEY_HANDOUTS] = this._sharedHandouts();
-      patch[KEY_COMBAT] = this._combatForPlayers();
-      for (const key of LEGACY_KEYS) if (this.lastMeta[key]) patch[key] = null;
-      await this._commit(patch);
+      if (!this.lastMeta[KEY_TEXT_TOKEN]) {
+        patch[KEY_TEXT_TOKEN] = this.roomTextToken;
+      }
+
+      if (this.lastMeta[KEY_CHARACTERS] || this._hasInlineCharTexts(this.lastMeta)) {
+        for (const [id, c] of Object.entries(this.characters)) {
+          const tv = Number(c.textsUpdatedAt ?? c._tv) || 0;
+          const th = c._th || computeTextHash(c);
+          if (c.spells || c.inventory || c.notes) {
+            textSync.ingest(
+              id,
+              {
+                spells: c.spells,
+                inventory: c.inventory,
+                notes: c.notes,
+                tv: tv || c.updatedAt || 1,
+                th,
+              },
+              { persist: true, notify: false }
+            );
+          }
+          const updatedChar = {
+            ...c,
+            textsUpdatedAt: tv || (c.spells || c.inventory || c.notes ? c.updatedAt || 1 : 0),
+            _th: th,
+          };
+          this.characters[id] = updatedChar;
+          patch[charKey(id)] = packCharacter(updatedChar);
+        }
+        textSync.scheduleSceneVault(this.characters);
+      }
+
+      if (canStripGmSecrets) {
+        if (this._hasLegacy(this.lastMeta) || this._hasUncompressedHandouts(this.lastMeta)) {
+          patch[KEY_HANDOUTS] = this._sharedHandouts();
+        }
+        if (this._hasLegacy(this.lastMeta)) {
+          patch[KEY_COMBAT] = this._combatForPlayers();
+          for (const key of LEGACY_KEYS) if (this.lastMeta[key] !== undefined) patch[key] = undefined;
+        }
+      } else if (this._hasUncompressedHandouts(this.lastMeta)) {
+        patch[KEY_HANDOUTS] = packSharedHandouts(this.publicHandouts);
+      }
+
+      if (Object.keys(patch).length > 0) {
+        await this._commit(patch);
+        textSync.setContext({
+          isGM: this.isGM,
+          passive: this.passive,
+          publicAssetBase: this.publicAssetBase,
+          textToken: this.roomTextToken,
+        });
+      }
     } finally {
       this.legacyStripping = false;
     }
@@ -779,10 +1005,40 @@ class HubStore {
     this.roomId = OBR.room?.id || null;
     if (this.isGM) this._loadGmData();
 
+    await textSync.init({
+      roomId: this.roomId,
+      isGM: this.isGM,
+      passive: this.passive,
+      getCharacters: () => this.characters,
+      onUpdate: (charId, entry) => {
+        const cur = this.characters[charId];
+        if (!cur) return;
+        this.characters = {
+          ...this.characters,
+          [charId]: {
+            ...cur,
+            spells: entry.spells,
+            inventory: entry.inventory,
+            notes: entry.notes,
+            textsUpdatedAt: Math.max(cur.textsUpdatedAt || 0, entry.tv || 0),
+            _th: entry.th || cur._th || "",
+          },
+        };
+        if (this.isGM && !this.passive) {
+          textSync.scheduleSceneVault(this.characters);
+        }
+        this.emit();
+      },
+    });
+
     try {
       this._applyMetadata(await OBR.room.getMetadata());
     } catch (err) {
       console.warn("Failed to read room metadata:", err);
+    }
+
+    if (this.isGM && !this.passive) {
+      this.stripLegacy().catch((err) => console.warn("Legacy migration skipped:", err));
     }
 
     OBR.room.onMetadataChange((meta) => {
@@ -797,6 +1053,7 @@ class HubStore {
         this.gm = emptyGmData();
         this.legacyAbsorbed = false;
         if (this.isGM) this._loadGmData();
+        textSync.setContext({ isGM: this.isGM, passive: this.passive });
         this._applyMetadata(this.lastMeta);
       }
       this.emit();
@@ -896,6 +1153,54 @@ class HubStore {
     return byteLength(this.lastMeta);
   }
 
+  /** Detailed byte breakdown of the current `OBR.room` metadata. */
+  roomUsageBreakdown() {
+    const meta = this.lastMeta || {};
+    const entryBytes = (k, v) => byteLength({ [k]: v }) - 2;
+    const characters = [];
+    let handoutsBytes = 0;
+    let combatBytes = 0;
+    let rollsBytes = 0;
+    let otherOwnBytes = 0;
+    let foreignExtensionsBytes = 0;
+
+    for (const [k, v] of Object.entries(meta)) {
+      const b = entryBytes(k, v);
+      if (k.startsWith(CHAR_PREFIX)) {
+        const id = k.slice(CHAR_PREFIX.length);
+        characters.push({ id, name: this.characters[id]?.name || v?.name || id, bytes: b });
+      } else if (k === KEY_HANDOUTS) {
+        handoutsBytes += b;
+      } else if (k === KEY_COMBAT) {
+        combatBytes += b;
+      } else if (k === KEY_ROLLS) {
+        rollsBytes += b;
+      } else if (k.startsWith(`${NS}/`)) {
+        otherOwnBytes += b;
+      } else {
+        foreignExtensionsBytes += b;
+      }
+    }
+    characters.sort((a, b) => b.bytes - a.bytes);
+    return {
+      totalBytes: byteLength(meta),
+      limitBytes: ROOM_LIMIT_BYTES,
+      characters,
+      handoutsBytes,
+      combatBytes,
+      rollsBytes,
+      otherOwnBytes,
+      foreignExtensionsBytes,
+    };
+  }
+
+  getCharSyncState(id) {
+    const c = this.characters[id];
+    const unsaved = this.unsaved.has(charKey(id));
+    const textsLoading = c ? textSync.isMissing(id, c._tv ?? c.textsUpdatedAt ?? 0, c._th ?? "") : false;
+    return { unsaved, textsLoading };
+  }
+
   // --- Writing to the room ---
 
   /** Queues keys for writing. Only one write runs at a time; the latest value of a key wins. */
@@ -954,7 +1259,7 @@ class HubStore {
       }
     }
     // Save whatever fits. Old keys are removed last, and only if their replacement was saved.
-    const isRemoval = ([key, value]) => value === null && LEGACY_KEYS.includes(key);
+    const isRemoval = ([key, value]) => (value === undefined || value === null) && LEGACY_KEYS.includes(key);
     const items = [...batch].sort((a, b) => isRemoval(a) - isRemoval(b));
     for (const item of items) {
       const [key, value] = item;
@@ -971,25 +1276,40 @@ class HubStore {
   async _send(patch) {
     const fitted = this._fitToLimit(patch);
     await OBR.room.setMetadata(fitted);
-    this.lastMeta = { ...this.lastMeta, ...fitted };
+    this.lastMeta = mergeMeta(this.lastMeta, fitted);
   }
 
-  /** Drops the oldest rolls when the room is full; everything else is more important than history. */
+  /** Offloads legacy inline texts, compresses handouts, then trims oldest rolls if room is full. */
   _fitToLimit(patch) {
-    const merged = { ...this.lastMeta, ...patch };
+    let merged = mergeMeta(this.lastMeta, patch);
     let size = byteLength(merged);
     if (size <= ROOM_LIMIT_BYTES) return patch;
 
-    // Heroes saved by older versions still hold plain texts: compress them now
-    const zipped = {};
+    // Offload any legacy inline hero texts (plain or `z`) once cached in textSync
+    const slimmed = {};
     for (const [key, value] of Object.entries(merged)) {
-      if (!key.startsWith(CHAR_PREFIX) || !value) continue;
-      const slim = zipSheetTexts(value);
-      if (slim !== value) zipped[key] = merged[key] = slim;
+      if (!key.startsWith(CHAR_PREFIX) || !value || !hasInlineTexts(value)) continue;
+      const id = key.slice(CHAR_PREFIX.length);
+      const unpacked = unpackCharacter(value, id);
+      const packed = packCharacter(unpacked);
+      slimmed[key] = merged[key] = packed;
     }
-    patch = { ...patch, ...zipped };
-    size = byteLength(merged);
-    if (size <= ROOM_LIMIT_BYTES) return patch;
+    if (Object.keys(slimmed).length > 0) {
+      patch = { ...patch, ...slimmed };
+      size = byteLength(merged);
+      if (size <= ROOM_LIMIT_BYTES) return patch;
+    }
+
+    // Compress any long shared handouts if still plain
+    if (merged[KEY_HANDOUTS] && typeof merged[KEY_HANDOUTS] === "object") {
+      const packedH = packSharedHandouts(merged[KEY_HANDOUTS]);
+      if (byteLength(packedH) < byteLength(merged[KEY_HANDOUTS])) {
+        merged[KEY_HANDOUTS] = packedH;
+        patch = { ...patch, [KEY_HANDOUTS]: packedH };
+        size = byteLength(merged);
+        if (size <= ROOM_LIMIT_BYTES) return patch;
+      }
+    }
 
     const rolls = merged[KEY_ROLLS];
     if (rolls?.history?.length) {
@@ -1002,7 +1322,7 @@ class HubStore {
     }
     throw new Error(
       `Кімната переповнена: потрібно ${(size / 1000).toFixed(1)} кБ, а Owlbear дає до 16 кБ. ` +
-        "Зміну не збережено. Скоротіть нотатки героїв або довгі хендаути."
+        "Зміну не збережено. Приховайте старі спільні хендаути або скоротіть кількість записів у трекері бою."
     );
   }
 
@@ -1053,8 +1373,32 @@ class HubStore {
 
   async _putCharacter(character) {
     const prev = this.characters[character.id];
+    const now = Math.max(Date.now(), (prev?.updatedAt || 0) + 1);
+    const next = { ...character, updatedAt: now };
+
+    const textsChanged =
+      !prev ||
+      String(prev.spells ?? "") !== String(next.spells ?? "") ||
+      String(prev.inventory ?? "") !== String(next.inventory ?? "") ||
+      String(prev.notes ?? "") !== String(next.notes ?? "");
+    const hasAnyText = Boolean(next.spells || next.inventory || next.notes);
+
+    if (textsChanged || (hasAnyText && !next.textsUpdatedAt)) {
+      const { tv, th } = textSync.saveLocalAndSync(
+        next.id,
+        { spells: next.spells, inventory: next.inventory, notes: next.notes },
+        { tokenId: next.tokenId }
+      );
+      next.textsUpdatedAt = tv;
+      next._tv = tv;
+      next._th = th;
+    } else if (prev) {
+      next.textsUpdatedAt = prev.textsUpdatedAt || 0;
+      next._tv = prev._tv || prev.textsUpdatedAt || 0;
+      next._th = prev._th || computeTextHash(next);
+    }
+
     // Always newer than the version it replaces, even if the players' clocks differ
-    const next = { ...character, updatedAt: Math.max(Date.now(), (prev?.updatedAt || 0) + 1) };
     this.characters = { ...this.characters, [next.id]: next };
     const saved = this._commit({ [charKey(next.id)]: packCharacter(next) });
     this.emit();
@@ -1135,7 +1479,7 @@ class HubStore {
     const current = this.characters[id];
     if (!current) return;
     this._requireEdit(current);
-    const patch = { [charKey(id)]: null };
+    const patch = { [charKey(id)]: undefined };
     const { combat } = this.gm;
     if (combat.entries.some((e) => e.refId === id)) {
       // The participant stays in the fight with the last known numbers
@@ -1146,6 +1490,7 @@ class HubStore {
     }
     const { [id]: _removed, ...rest } = this.characters;
     this.characters = rest;
+    textSync.deleteChar(id);
     const saved = this._commit(patch);
     this.emit();
     await saved;
@@ -1589,7 +1934,7 @@ class HubStore {
 
   _sharedHandouts() {
     const own = Object.fromEntries(Object.entries(this.gm.handouts).filter(([, h]) => h?.shared));
-    return { ...this._handoutsOfOthers(), ...own };
+    return packSharedHandouts({ ...this._handoutsOfOthers(), ...own });
   }
 
   _saveHandout(hData) {
@@ -1653,6 +1998,12 @@ class HubStore {
     const clean = String(url || "").trim().replace(/\/$/, "");
     if (!clean || clean === this.publicAssetBase) return;
     this.publicAssetBase = clean;
+    textSync.setContext({
+      isGM: this.isGM,
+      passive: this.passive,
+      publicAssetBase: this.publicAssetBase,
+      textToken: this.roomTextToken,
+    });
     try {
       await this._commit({ [KEY_ASSET_BASE]: clean });
     } catch (err) {
@@ -1665,7 +2016,7 @@ class HubStore {
     this._requireGM();
     const patch = {};
     for (const id of Object.keys(this.characters)) {
-      patch[charKey(id)] = null;
+      patch[charKey(id)] = undefined;
     }
     this.secretRolls = [];
     this._saveSecretRolls();
@@ -1688,6 +2039,7 @@ class HubStore {
     this.gm.npcs = {};
     this.gm.gmNotes = "";
     this.gm.factions = structuredClone(DEFAULT_FACTIONS);
+    await textSync.clearRoom();
 
     await this._commitGm(patch);
     return { reset: true };
@@ -1700,6 +2052,7 @@ class HubStore {
       version: 1,
       exportedAt: new Date().toISOString(),
       roomId: this.roomId,
+      roomTextToken: this.roomTextToken || "",
       gmId: this.gm.gmId,
       updatedAt: this.gm.updatedAt,
       characters: this.characters,
@@ -1717,6 +2070,44 @@ class HubStore {
     if (!this.isGM || !OBR.isAvailable) return;
     const local = this.gm;
     const saved = raw ? readGmData(raw) : null;
+    if (raw?.roomTextToken && !this.roomTextToken) {
+      this.roomTextToken = String(raw.roomTextToken);
+    }
+    if (raw?.characters && typeof raw.characters === "object") {
+      let updatedChar = false;
+      const nextChars = { ...this.characters };
+      for (const [id, sc] of Object.entries(raw.characters)) {
+        if (!sc || typeof sc !== "object") continue;
+        const spells = typeof sc.spells === "string" ? sc.spells : "";
+        const inventory = typeof sc.inventory === "string" ? sc.inventory : "";
+        const notes = typeof sc.notes === "string" ? sc.notes : "";
+        if (!(spells || inventory || notes)) continue;
+        const tv = Number(sc.textsUpdatedAt ?? sc._tv) || Number(sc.updatedAt) || 1;
+        const th = typeof sc._th === "string" && sc._th ? sc._th : computeTextHash({ spells, inventory, notes });
+        const ingested = textSync.ingest(id, { spells, inventory, notes, tv, th }, { persist: true, notify: false });
+        if (ingested && nextChars[id]) {
+          nextChars[id] = {
+            ...nextChars[id],
+            spells,
+            inventory,
+            notes,
+            textsUpdatedAt: Math.max(nextChars[id].textsUpdatedAt || 0, tv),
+            _th: th,
+          };
+          updatedChar = true;
+        }
+      }
+      if (updatedChar) {
+        this.characters = nextChars;
+      }
+      textSync.scheduleSceneVault(this.characters);
+    }
+    textSync.setContext({
+      isGM: this.isGM,
+      passive: this.passive,
+      publicAssetBase: this.publicAssetBase,
+      textToken: this.roomTextToken,
+    });
     if (saved && saved.gmId === local.gmId) {
       if (saved.updatedAt > local.updatedAt) this.gm = saved;
     } else if (saved) {
@@ -1756,14 +2147,31 @@ class HubStore {
     }
 
     const patch = {};
+    if (!this.roomTextToken) {
+      this.roomTextToken = typeof jsonObj.roomTextToken === "string" && jsonObj.roomTextToken
+        ? jsonObj.roomTextToken
+        : generateTextToken();
+      patch[KEY_TEXT_TOKEN] = this.roomTextToken;
+    }
+
     const nextChars = { ...this.characters };
     for (const [key, raw] of chars) {
       const id = raw.id || key;
       const updatedAt = Math.max(Date.now(), (this.characters[id]?.updatedAt || 0) + 1);
-      nextChars[id] = createEmptyCharacter({ ...raw, id, updatedAt });
-      patch[charKey(id)] = packCharacter(nextChars[id]);
+      const created = createEmptyCharacter({ ...raw, id, updatedAt });
+      const { tv, th } = textSync.saveLocalAndSync(
+        id,
+        { spells: created.spells, inventory: created.inventory, notes: created.notes },
+        { tokenId: created.tokenId }
+      );
+      created.textsUpdatedAt = tv;
+      created._tv = tv;
+      created._th = th;
+      nextChars[id] = created;
+      patch[charKey(id)] = packCharacter(created);
     }
     this.characters = nextChars;
+    if (chars.length) textSync.scheduleSceneVault(this.characters);
 
     const nextNpcs = { ...this.gm.npcs };
     for (const [key, raw] of npcs) {

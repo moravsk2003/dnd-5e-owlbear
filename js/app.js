@@ -433,7 +433,28 @@ function renderHeader(snap) {
   if (drawer) {
     drawer.style.display = isGM && uiState.showSettings ? "block" : "none";
     const usage = document.getElementById("room-usage");
-    if (usage) usage.textContent = snap.obrAvailable ? `Кімната: ${(store.roomBytes() / 1000).toFixed(1)} з 16 кБ` : "";
+    const details = document.getElementById("room-usage-details");
+    if (usage) {
+      if (snap.obrAvailable) {
+        const bd = store.roomUsageBreakdown();
+        usage.textContent = `Кімната: ${(bd.totalBytes / 1000).toFixed(1)} з 16 кБ`;
+        if (details) {
+          const rows = [];
+          const fmt = (b) => `${(b / 1000).toFixed(1)} кБ`;
+          const charsTotal = bd.characters.reduce((acc, x) => acc + x.bytes, 0);
+          rows.push(`Герої (${bd.characters.length}): ${fmt(charsTotal)}`);
+          if (bd.handoutsBytes) rows.push(`Хендаути: ${fmt(bd.handoutsBytes)}`);
+          if (bd.combatBytes) rows.push(`Трекер бою: ${fmt(bd.combatBytes)}`);
+          if (bd.rollsBytes) rows.push(`Історія кидків: ${fmt(bd.rollsBytes)}`);
+          if (bd.otherOwnBytes) rows.push(`Службові ключі: ${fmt(bd.otherOwnBytes)}`);
+          if (bd.foreignExtensionsBytes) rows.push(`Інші розширення: ${fmt(bd.foreignExtensionsBytes)}`);
+          details.innerHTML = rows.map((r) => `<span>${esc(r)}</span>`).join("");
+        }
+      } else {
+        usage.textContent = "";
+        if (details) details.innerHTML = "";
+      }
+    }
   }
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {

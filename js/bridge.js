@@ -314,7 +314,9 @@ class BridgeClient {
         ]);
         return {
           grid: { dpi, scale },
-          items: items.map((it) => ({
+          items: items
+            .filter((it) => !it.metadata?.[`${NS}/textVault`])
+            .map((it) => ({
             id: it.id,
             name: it.name,
             type: it.type,

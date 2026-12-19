@@ -272,3 +272,48 @@ export function unzipSheetTexts(packed) {
     return packed;
   }
 }
+
+// --- Text-sync bundle helpers (format "1" above is unchanged) ---
+
+/** 4-char hex FNV-1a checksum over the custom byte encoding of `str`. */
+export function textChecksum(str) {
+  return checksum(toBytes(String(str || ""))).toString(16).padStart(4, "0");
+}
+
+/**
+ * Packs `{ spells, inventory, notes }` into `{ th, z, empty }`.
+ * Uses canonical short keys (`s`, `i`, `n`) and caches via the existing LRU cache.
+ */
+export function packTextsBundle({ spells = "", inventory = "", notes = "" } = {}) {
+  const s = String(spells ?? "");
+  const i = String(inventory ?? "");
+  const n = String(notes ?? "");
+  if (!s && !i && !n) return { th: "", z: "", empty: true };
+  const canonical = JSON.stringify({ s, i, n });
+  const th = textChecksum(canonical);
+  let z = cache.get(`t:${canonical}`);
+  if (!z) {
+    z = zipText(canonical);
+    if (unzipText(z) !== canonical) {
+      throw new Error("Text bundle round-trip verification failed");
+    }
+    remember(canonical, z);
+  }
+  return { th, z, empty: false };
+}
+
+/** Unpacks a `z` string produced by `packTextsBundle` (also accepts full field names). */
+export function unpackTextsBundle(z) {
+  if (!z) return { spells: "", inventory: "", notes: "" };
+  let json = cache.get(z);
+  if (json === undefined) {
+    json = unzipText(z);
+    remember(json, z);
+  }
+  const obj = JSON.parse(json) || {};
+  return {
+    spells: typeof obj.s === "string" ? obj.s : typeof obj.spells === "string" ? obj.spells : "",
+    inventory: typeof obj.i === "string" ? obj.i : typeof obj.inventory === "string" ? obj.inventory : "",
+    notes: typeof obj.n === "string" ? obj.n : typeof obj.notes === "string" ? obj.notes : "",
+  };
+}

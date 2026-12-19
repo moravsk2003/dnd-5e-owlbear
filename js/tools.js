@@ -231,6 +231,7 @@ function renderHandoutsSub(body, snap, uiState, callbacks) {
                 </div>
                 <div class="btn-row">
                   <button class="btn btn-xs" data-h-preview="${esc(h.id)}" title="Відкрити вікно">${ICON_EYE}</button>
+                  ${isGM && h.shared ? `<button class="btn btn-xs" data-h-unshare="${esc(h.id)}" title="Приховати від гравців (звільнить місце в кімнаті)">🚫</button>` : ""}
                   ${isGM ? `<button class="btn btn-xs btn-gold" data-h-broadcast="${esc(h.id)}" title="Показати всім гравцям на екрані">📢</button>` : ""}
                 </div>
               </div>
@@ -258,6 +259,14 @@ function renderHandoutsSub(body, snap, uiState, callbacks) {
       e.stopPropagation();
       const h = snap.handouts?.[btn.dataset.hPreview];
       if (h) callbacks.openHandoutModal(h);
+    });
+  });
+
+  body.querySelectorAll("[data-h-unshare]").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.hUnshare;
+      if (id) await store.upsertHandout({ id, shared: false });
     });
   });
 

@@ -682,6 +682,17 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
     </div>
 
     ${renderOwnerBar(c, snap)}
+    ${(() => {
+      const st = store.getCharSyncState?.(c.id) || {};
+      const parts = [];
+      if (st.unsaved) {
+        parts.push(`<div class="sync-notice sync-warn">⚠️ Останні зміни не збережено в кімнаті.</div>`);
+      }
+      if (st.textsLoading) {
+        parts.push(`<div class="sync-notice sync-loading">⏳ Синхронізація текстів заклинань і нотаток… Якщо ГМ офлайн, вони з’являться щойно ГМ зайде або відкриється сцена.</div>`);
+      }
+      return parts.join("");
+    })()}
     ${renderTokenPickerCard("pc", c)}
 
     <div class="card">

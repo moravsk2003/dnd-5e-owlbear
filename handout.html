@@ -98,6 +98,7 @@
 
   <script type="module">
     import OBR from "./js/obr-sdk.js";
+    import { unzipText } from "./js/text-zip.js";
 
     const MODAL_ID = "ua.dnd.hub/handout-modal";
     const KEY_HANDOUTS = "ua.dnd.hub/handouts";
@@ -145,7 +146,15 @@
         const meta = await OBR.room.getMetadata();
         const list = meta?.[KEY_HANDOUTS] || {};
         if (id && list[id]) {
-          renderContent(list[id]);
+          const item = { ...list[id] };
+          if (item.hz && !item.body) {
+            try {
+              item.body = unzipText(item.hz);
+            } catch (err) {
+              console.warn("Failed to unpack handout:", err);
+            }
+          }
+          renderContent(item);
         } else {
           renderContent({
             title: params.get("title") || "Хендаут",

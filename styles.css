@@ -153,6 +153,37 @@ html, body {
   color: var(--text);
 }
 
+.room-usage-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 4px 0 0;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.sync-notice {
+  margin-bottom: 8px;
+  padding: 6px 9px;
+  border-radius: var(--radius);
+  font-size: 11.5px;
+  line-height: 1.3;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.sync-notice.sync-warn {
+  border-color: rgba(229, 83, 75, 0.6);
+  color: #ffb4ae;
+  background: rgba(229, 83, 75, 0.12);
+}
+
+.sync-notice.sync-loading {
+  border-color: rgba(212, 175, 55, 0.45);
+  color: #f0d788;
+  background: var(--gold-soft);
+}
+
 .tabs {
   display: grid;
   grid-auto-flow: column;
