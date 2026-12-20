@@ -1722,12 +1722,22 @@ body.is-resizing * {
   user-select: none !important;
 }
 
-/* Separate dice window (index.html?view=dice) */
+/* Separate dice window (index.html?view=dice) and hero windows (index.html?view=hero&slot=1|2) */
 body.dice-view .tabs,
 body.dice-view .header-actions,
 body.dice-view #settings-drawer,
-body.dice-view .resize-grip {
+body.dice-view .resize-grip,
+body.hero-view .tabs,
+body.hero-view .header-actions,
+body.hero-view #settings-drawer,
+body.hero-view .resize-grip {
   display: none !important;
+}
+.hero-popout-bar {
+  margin-bottom: 6px;
+}
+.hero-popout-bar .btn-row {
+  gap: 4px;
 }
 .dice-win-actions {
   display: flex;

@@ -11,9 +11,19 @@ import { setupWindowResize } from "./window-size.js";
 import { repairBrokenTokenImages } from "./scene-images.js";
 
 // index.html?view=dice is the separate dice window
-const DICE_VIEW = new URLSearchParams(window.location.search).get("view") === "dice";
+// index.html?view=hero&slot=1|2 are the two separate hero sheet windows
+const URL_PARAMS = new URLSearchParams(window.location.search);
+const VIEW_PARAM = URL_PARAMS.get("view");
+const DICE_VIEW = VIEW_PARAM === "dice";
+const HERO_VIEW = VIEW_PARAM === "hero";
+const HERO_SLOT = URL_PARAMS.get("slot") === "2" ? 2 : 1;
+const INITIAL_HERO_CHAR_ID = HERO_VIEW ? (URL_PARAMS.get("charId") || "") : "";
 const DICE_WINDOW_ID = `${NS}/dice-window`;
 const DICE_CORNER_KEY = "ua_dnd_hub_dice_corner_v1";
+const HERO_WINDOW_DEFAULTS = { 1: "tl", 2: "tr" };
+const heroWindowId = (slot) => `${NS}/hero-window-${slot}`;
+const heroCornerKey = (slot) => `ua_dnd_hub_hero_corner_${slot}_v1`;
+const heroCharKey = (slot) => `ua_dnd_hub_hero_char_${slot}_v1`;
 import {
   syncBarsAfterHpChange,
   isTokenBarsEnabled,
@@ -24,6 +34,7 @@ import {
 
 const uiState = {
   activeTab: DICE_VIEW ? "dice" : "characters", // "characters" | "npcs" | "combat" | "dice"
+  heroWindowSlot: HERO_VIEW ? HERO_SLOT : null,
   selectedCharId: null,
   selectedNpcId: null,
   selectedTokenIds: [],
@@ -307,25 +318,45 @@ function renderDiceTab(container, snap) {
   container.querySelector("#dice-popout-btn")?.addEventListener("click", () => openDiceWindow());
 }
 
-function loadDiceCorner() {
+function loadCorner(key, fallback = "br") {
   try {
-    const c = localStorage.getItem(DICE_CORNER_KEY);
-    return ["tl", "tr", "bl", "br"].includes(c) ? c : "br";
+    const c = localStorage.getItem(key);
+    return ["tl", "tr", "bl", "br"].includes(c) ? c : fallback;
   } catch {
-    return "br";
+    return fallback;
+  }
+}
+
+function saveCorner(key, corner) {
+  try {
+    localStorage.setItem(key, corner);
+  } catch {
+    // ignore
+  }
+}
+
+function loadHeroCharId(slot) {
+  try {
+    return localStorage.getItem(heroCharKey(slot)) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveHeroCharId(slot, charId) {
+  try {
+    if (charId) localStorage.setItem(heroCharKey(slot), charId);
+    else localStorage.removeItem(heroCharKey(slot));
+  } catch {
+    // ignore
   }
 }
 
 /**
- * Opens the dice in their own small window over the map. Owlbear cannot move an open
- * window, so it is placed in one of the screen corners (chosen with the arrows in it).
+ * Opens a small window over the map in one of the four screen corners. Owlbear cannot
+ * move an open window, so the corner is chosen with the arrows in its header.
  */
-async function openDiceWindow(corner = loadDiceCorner()) {
-  try {
-    localStorage.setItem(DICE_CORNER_KEY, corner);
-  } catch {
-    // ignore
-  }
+async function openCornerPopover({ id, url, width, height, corner }) {
   const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
   const margin = 16;
   const right = corner.endsWith("r");
@@ -335,11 +366,13 @@ async function openDiceWindow(corner = loadDiceCorner()) {
   const TOP_BAR = 72;
   const BOTTOM_BAR = 72;
   const origin = { horizontal: right ? "RIGHT" : "LEFT", vertical: bottom ? "BOTTOM" : "TOP" };
+  const fitW = Math.min(width, Math.max(300, vw - RIGHT_TOOLS - margin));
+  const fitH = Math.min(height, Math.max(360, vh - TOP_BAR - BOTTOM_BAR));
   await OBR.popover.open({
-    id: DICE_WINDOW_ID,
-    url: extRelUrl("./index.html?view=dice"),
-    width: 340,
-    height: 520,
+    id,
+    url: extRelUrl(url),
+    width: fitW,
+    height: fitH,
     anchorReference: "POSITION",
     anchorPosition: { left: right ? vw - RIGHT_TOOLS : margin, top: bottom ? vh - BOTTOM_BAR : TOP_BAR },
     anchorOrigin: origin,
@@ -349,13 +382,44 @@ async function openDiceWindow(corner = loadDiceCorner()) {
   });
 }
 
-function setupDiceWindowChrome() {
-  document.body.classList.add("dice-view");
+async function openDiceWindow(corner = loadCorner(DICE_CORNER_KEY, "br")) {
+  saveCorner(DICE_CORNER_KEY, corner);
+  await openCornerPopover({
+    id: DICE_WINDOW_ID,
+    url: "./index.html?view=dice",
+    width: 340,
+    height: 520,
+    corner,
+  });
+}
+
+async function openHeroWindow(slot = 1, { corner, charId } = {}) {
+  const s = slot === 2 ? 2 : 1;
+  const nextCorner = corner || loadCorner(heroCornerKey(s), HERO_WINDOW_DEFAULTS[s] || "tl");
+  saveCorner(heroCornerKey(s), nextCorner);
+  let targetChar = charId;
+  if (charId !== undefined) {
+    saveHeroCharId(s, charId || "");
+  } else {
+    targetChar = loadHeroCharId(s);
+  }
+  const qs = new URLSearchParams({ view: "hero", slot: String(s) });
+  if (targetChar) qs.set("charId", targetChar);
+  await openCornerPopover({
+    id: heroWindowId(s),
+    url: `./index.html?${qs.toString()}`,
+    width: 400,
+    height: 600,
+    corner: nextCorner,
+  });
+}
+
+function setupCornerWindowChrome({ bodyClass, title, corner, onCorner, onClose, closeTitle }) {
+  document.body.classList.add(bodyClass);
   const header = document.querySelector(".app-header");
   if (!header) return;
   const brand = header.querySelector(".brand");
-  if (brand) brand.insertAdjacentHTML("beforeend", `<span class="dice-win-title">🎲 Кубики</span>`);
-  const corner = loadDiceCorner();
+  if (brand) brand.insertAdjacentHTML("beforeend", `<span class="dice-win-title">${esc(title)}</span>`);
   const bar = document.createElement("div");
   bar.className = "dice-win-actions";
   bar.innerHTML = `
@@ -366,19 +430,45 @@ function setupDiceWindowChrome() {
       ["br", "↘", "У правий нижній кут"],
     ]
       .map(
-        ([c, icon, title]) =>
-          `<button class="btn btn-xxs ${c === corner ? "btn-gold" : ""}" data-corner="${c}" title="${title}">${icon}</button>`
+        ([c, icon, tip]) =>
+          `<button class="btn btn-xxs ${c === corner ? "btn-gold" : ""}" data-corner="${c}" title="${tip}">${icon}</button>`
       )
       .join("")}
-    <button class="btn btn-xxs btn-danger" data-act="close-dice-window" title="Закрити вікно кубиків">×</button>
+    <button class="btn btn-xxs btn-danger" data-act="close-corner-window" title="${esc(closeTitle)}">×</button>
   `;
   header.appendChild(bar);
   bar.querySelectorAll("[data-corner]").forEach((btn) =>
-    btn.addEventListener("click", () => openDiceWindow(btn.dataset.corner))
+    btn.addEventListener("click", () => onCorner(btn.dataset.corner))
   );
-  bar.querySelector('[data-act="close-dice-window"]').addEventListener("click", () =>
-    OBR.popover.close(DICE_WINDOW_ID)
-  );
+  bar.querySelector('[data-act="close-corner-window"]').addEventListener("click", onClose);
+}
+
+function setupDiceWindowChrome() {
+  setupCornerWindowChrome({
+    bodyClass: "dice-view",
+    title: "🎲 Кубики",
+    corner: loadCorner(DICE_CORNER_KEY, "br"),
+    onCorner: (c) => openDiceWindow(c),
+    onClose: () => OBR.popover.close(DICE_WINDOW_ID),
+    closeTitle: "Закрити вікно кубиків",
+  });
+}
+
+function setupHeroWindowChrome(slot) {
+  setupCornerWindowChrome({
+    bodyClass: "hero-view",
+    title: `🧙 Герой ${slot}`,
+    corner: loadCorner(heroCornerKey(slot), HERO_WINDOW_DEFAULTS[slot] || "tl"),
+    onCorner: (c) => {
+      renderer?.commit();
+      return openHeroWindow(slot, { corner: c, charId: uiState.selectedCharId || "" });
+    },
+    onClose: () => {
+      renderer?.commit();
+      return OBR.popover.close(heroWindowId(slot));
+    },
+    closeTitle: `Закрити вікно героя ${slot}`,
+  });
 }
 
 function renderHeader(snap) {
@@ -479,12 +569,16 @@ function draw() {
   const main = document.getElementById("main-content");
 
   const callbacks = {
-    rerender: render,
+    rerender: () => {
+      if (HERO_VIEW) saveHeroCharId(HERO_SLOT, uiState.selectedCharId || "");
+      render();
+    },
     switchTab: (tab) => {
       uiState.activeTab = tab;
       render();
     },
     openHandoutModal,
+    openHeroWindow,
   };
 
   if (uiState.activeTab === "characters") {
@@ -718,6 +812,7 @@ async function boot() {
   // A section opened by a click: its texts get their height now that they are visible
   mainEl.addEventListener("toggle", (e) => fitAllTextareas(e.target), true);
   if (DICE_VIEW) return bootDiceWindow();
+  if (HERO_VIEW) return bootHeroWindow();
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1010,9 +1105,27 @@ async function boot() {
 
 /** The separate dice window: the same rolls and history, without the bridge, menus or auto-combat. */
 async function bootDiceWindow() {
+  document.title = "Кубики — D&D 5e";
   setupDiceWindowChrome();
   store.passive = true;
   store.subscribe(() => renderer.request());
+  store.onRollBroadcast((roll) => showRollToast(roll));
+  await store.init();
+  render();
+}
+
+/** One of the two separate hero sheet windows: full sheet editing and rolls, without the bridge, menus or auto-combat. */
+async function bootHeroWindow() {
+  document.title = `Герой ${HERO_SLOT} — D&D 5e`;
+  setupHeroWindowChrome(HERO_SLOT);
+  const initialCharId = INITIAL_HERO_CHAR_ID || loadHeroCharId(HERO_SLOT);
+  if (INITIAL_HERO_CHAR_ID) saveHeroCharId(HERO_SLOT, INITIAL_HERO_CHAR_ID);
+  uiState.activeTab = "characters";
+  uiState.selectedCharId = initialCharId || null;
+
+  store.passive = true;
+  store.subscribe(() => renderer.request());
+  store.onHpChange((change) => syncBarsAfterHpChange(change));
   store.onRollBroadcast((roll) => showRollToast(roll));
   await store.init();
   render();

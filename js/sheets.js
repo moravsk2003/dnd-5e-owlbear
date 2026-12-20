@@ -541,7 +541,7 @@ function renderOwnerBar(c, snap) {
 /** A sheet of another player can be read, but not changed or rolled from. */
 function lockSheet(container) {
   container.querySelectorAll("input, select, textarea, button").forEach((el) => {
-    if (!el.matches('[data-act="back"], [data-act="claim-pc"]')) el.disabled = true;
+    if (!el.matches('[data-act="back"], [data-act="claim-pc"], [data-act="open-hero-win"]')) el.disabled = true;
   });
   const initBox = container.querySelector("[data-roll-init]");
   if (initBox) initBox.inert = true;
@@ -569,8 +569,25 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
   );
   const selected = uiState.selectedCharId ? snap.characters[uiState.selectedCharId] : null;
 
+  const canPopOutHero =
+    !uiState.heroWindowSlot &&
+    OBR.isAvailable &&
+    Boolean(OBR.popover?.open) &&
+    Boolean(callbacks.openHeroWindow);
+
   if (!selected) {
     container.innerHTML = `
+      ${
+        canPopOutHero
+          ? `<div class="section-bar hero-popout-bar" style="margin-top:0">
+              <span class="muted" style="font-size:11px">Герої поверх карти:</span>
+              <div class="btn-row">
+                <button class="btn btn-xs btn-gold" data-act="open-hero-win" data-slot="1" title="Відкрити окреме вікно героя 1">🗗 Вікно 1</button>
+                <button class="btn btn-xs btn-gold" data-act="open-hero-win" data-slot="2" title="Відкрити окреме вікно героя 2">🗗 Вікно 2</button>
+              </div>
+            </div>`
+          : ""
+      }
       <div class="section-bar">
         <span class="section-title">Персонажі гравців (${pcs.length})</span>
         <button class="btn btn-sm btn-primary" data-act="new-pc">+ Створити героя</button>
@@ -607,6 +624,10 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
         }
       </div>
     `;
+
+    container.querySelectorAll('[data-act="open-hero-win"]').forEach((btn) => {
+      btn.addEventListener("click", () => callbacks.openHeroWindow(Number(btn.dataset.slot)));
+    });
 
     container.querySelector('[data-act="new-pc"]')?.addEventListener("click", async () => {
       const created = await store.upsertCharacter(createEmptyCharacter());
@@ -677,6 +698,12 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
         <button class="btn btn-xs btn-gold" data-act="spawn-token" title="Поставити токен на карту">${ICON_PIN} На карту</button>
         <button class="btn btn-xs" data-act="to-combat" title="Додати в трекер бою">${ICON_SWORD} У бій</button>
         <button class="btn btn-xs ${c.tokenId ? "btn-linked" : ""}" data-act="link-token" title="${c.tokenId ? "Токен прив'язано (клік щоб переприв'язати до вибраного на карті)" : "Прив'язати до токена, вибраного на карті"}">${ICON_TARGET} ${c.tokenId ? "Токен ✓" : "Токен"}</button>
+        ${
+          canPopOutHero
+            ? `<button class="btn btn-xs btn-gold" data-act="open-hero-win" data-slot="1" title="Відкрити цього героя в окремому вікні 1">🗗 1</button>
+               <button class="btn btn-xs btn-gold" data-act="open-hero-win" data-slot="2" title="Відкрити цього героя в окремому вікні 2">🗗 2</button>`
+            : ""
+        }
         <button class="btn btn-xs btn-danger sheet-delete" data-act="delete-pc" title="Видалити персонажа">${ICON_TRASH}</button>
       </div>
     </div>
@@ -947,6 +974,10 @@ export function renderCharactersTab(container, snap, uiState, callbacks) {
   container.querySelector('[data-act="back"]')?.addEventListener("click", () => {
     uiState.selectedCharId = null;
     callbacks.rerender();
+  });
+
+  container.querySelectorAll('[data-act="open-hero-win"]').forEach((btn) => {
+    btn.addEventListener("click", () => callbacks.openHeroWindow(Number(btn.dataset.slot), { charId: c.id }));
   });
 
   container.querySelectorAll("[data-mode]").forEach((btn) => {
