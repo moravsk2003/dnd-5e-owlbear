@@ -612,6 +612,15 @@ class BridgeClient {
           secret: Boolean(payload.secret),
           minTotal: payload.minTotal ?? null,
         });
+        const defTag = payload.defenseTag ? String(payload.defenseTag) : "";
+        const defKind = payload.defenseKind ? String(payload.defenseKind) : "";
+        if (defTag && defKind && res.total > 0) {
+          res.defenseTag = defTag;
+          res.defenseKind = defKind;
+          if (defKind === "immune") res.effectiveTotal = 0;
+          else if (defKind === "resist") res.effectiveTotal = Math.floor(res.total / 2);
+          else if (defKind === "vuln") res.effectiveTotal = res.total * 2;
+        }
         await store.recordRoll(res);
         return res;
       }

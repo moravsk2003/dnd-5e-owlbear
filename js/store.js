@@ -554,6 +554,9 @@ function packRoll(r) {
   if (r.isCrit) packed.isCrit = true;
   if (r.isFumble) packed.isFumble = true;
   if (r.pairOf) packed.pairOf = r.pairOf;
+  if (r.defenseTag) packed.defenseTag = String(r.defenseTag);
+  if (r.defenseKind) packed.defenseKind = String(r.defenseKind);
+  if (Number.isFinite(r.effectiveTotal)) packed.effectiveTotal = r.effectiveTotal;
   if (r.kind === "card") {
     // A shown card: the room keeps a short copy (the full text went out live)
     const text = String(r.text || "");

@@ -1068,6 +1068,24 @@ html, body {
   border: 1px solid rgba(212, 175, 55, 0.4);
 }
 
+.tag-def-vuln {
+  background: rgba(229, 83, 75, 0.16);
+  color: var(--red);
+  border: 1px solid rgba(229, 83, 75, 0.4);
+}
+
+.tag-def-resist {
+  background: rgba(92, 124, 250, 0.16);
+  color: #8ea4ff;
+  border: 1px solid rgba(92, 124, 250, 0.4);
+}
+
+.tag-def-immune {
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
 .sub-strip {
   display: flex;
   align-items: center;

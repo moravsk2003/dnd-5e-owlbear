@@ -66,6 +66,23 @@ function esc(str) {
     .replace(/"/g, "&quot;");
 }
 
+function defenseTagHtml(roll) {
+  if (!roll?.defenseTag) return "";
+  const kind = roll.defenseKind === "vuln" || roll.defenseKind === "resist" || roll.defenseKind === "immune"
+    ? roll.defenseKind
+    : "neutral";
+  return `<span class="tag tag-def-${kind}">${esc(roll.defenseTag)}</span>`;
+}
+
+function rollDisplayTotal(roll) {
+  return Number.isFinite(roll?.effectiveTotal) ? roll.effectiveTotal : roll?.total;
+}
+
+function rollDetailText(roll) {
+  const base = `${roll.formula} → ${roll.breakdown}`;
+  return Number.isFinite(roll?.effectiveTotal) ? `${base} = ${roll.total}` : base;
+}
+
 function showRollToast(roll) {
   if (roll.secret && store.role !== "GM") return;
   const el = document.getElementById("roll-toast");
@@ -77,6 +94,7 @@ function showRollToast(roll) {
       ? `<span class="badge badge-danger">Провал 1!</span>`
       : "";
   const secretTag = roll.secret ? `<span class="badge">Таємно</span>` : "";
+  const defTag = defenseTagHtml(roll);
 
   if (roll.kind === "card") {
     el.innerHTML = `
@@ -111,11 +129,11 @@ function showRollToast(roll) {
   el.innerHTML = `
     <div class="toast-head">
       <strong>${esc(roll.label)}</strong>
-      <span>${badge} ${secretTag}</span>
+      <span>${defTag} ${badge} ${secretTag}</span>
     </div>
     <div class="toast-body">
-      <span class="toast-total ${roll.isCrit ? "crit" : roll.isFumble ? "fumble" : ""}">${roll.total}</span>
-      <span class="toast-detail">${esc(roll.formula)} → ${esc(roll.breakdown)}</span>
+      <span class="toast-total ${roll.isCrit ? "crit" : roll.isFumble ? "fumble" : ""}">${rollDisplayTotal(roll)}</span>
+      <span class="toast-detail">${esc(rollDetailText(roll))}</span>
     </div>
   `;
   showToast(el, 4500);
@@ -247,13 +265,13 @@ function renderDiceTab(container, snap) {
                   return `
                   <div class="roll-item roll-attack ${hit.isCrit ? "is-crit" : ""} ${r.secret ? "is-secret" : ""}">
                     <div class="roll-item-left">
-                      <div class="roll-label">${esc(hit.label)} ${r.secret ? '<span class="tag">Таємно</span>' : ""}</div>
-                      <div class="roll-meta">🎯 ${esc(hit.breakdown)} • 💥 ${esc(r.formula)} → ${esc(r.breakdown)}</div>
+                      <div class="roll-label">${esc(hit.label)} ${defenseTagHtml(r)} ${r.secret ? '<span class="tag">Таємно</span>' : ""}</div>
+                      <div class="roll-meta">🎯 ${esc(hit.breakdown)} • 💥 ${esc(rollDetailText(r))}</div>
                       <div class="roll-meta">${esc(r.roller)} • ${time}</div>
                     </div>
                     <div class="roll-pair">
                       <span class="roll-pair-part" title="Влучання"><small>🎯</small><b class="${hit.isCrit ? "crit" : ""}">${hit.total}</b></span>
-                      <span class="roll-pair-part" title="Шкода"><small>💥</small><b>${r.total}</b></span>
+                      <span class="roll-pair-part" title="Шкода"><small>💥</small><b>${rollDisplayTotal(r)}</b></span>
                     </div>
                   </div>
                 `;
@@ -261,10 +279,10 @@ function renderDiceTab(container, snap) {
                 return `
                   <div class="roll-item ${r.isCrit ? "is-crit" : r.isFumble ? "is-fumble" : ""} ${r.secret ? "is-secret" : ""}">
                     <div class="roll-item-left">
-                      <div class="roll-label">${esc(r.label)} ${r.secret ? '<span class="tag">Таємно</span>' : ""}</div>
-                      <div class="roll-meta">${esc(r.roller)} • ${esc(r.formula)} → ${esc(r.breakdown)} • ${time}</div>
+                      <div class="roll-label">${esc(r.label)} ${defenseTagHtml(r)} ${r.secret ? '<span class="tag">Таємно</span>' : ""}</div>
+                      <div class="roll-meta">${esc(r.roller)} • ${esc(rollDetailText(r))} • ${time}</div>
                     </div>
-                    <div class="roll-total">${r.total}</div>
+                    <div class="roll-total">${rollDisplayTotal(r)}</div>
                   </div>
                 `;
               })
