@@ -5,9 +5,9 @@ import { bridge } from "./bridge.js";
 import { syncEntryBar } from "./token-bars.js";
 
 const PROXIMITY_DEBOUNCE_MS = 700;
-const PRE_TURN_DELAY_MS = 1500;
-const POST_TURN_DELAY_MS = 1900;
-const SKIP_TURN_DELAY_MS = 1150;
+const PRE_TURN_DELAY_MS = 2900;
+const POST_TURN_DELAY_MS = 3800;
+const SKIP_TURN_DELAY_MS = 2500;
 const CLEAR_COOLDOWN_MS = 4000;
 
 function sleep(ms) {
