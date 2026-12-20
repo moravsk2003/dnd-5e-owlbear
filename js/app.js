@@ -7,7 +7,12 @@ import { renderCombatTab } from "./combat.js";
 import { renderToolsTab } from "./tools.js";
 import { SafeRenderer, fitTextarea, fitAllTextareas } from "./editing.js";
 import { autoCombat } from "./auto-combat.js";
-import { setupWindowResize } from "./window-size.js";
+import {
+  setupWindowResize,
+  DICE_SIZE_CONFIG,
+  heroSizeConfig,
+  loadSavedWindowSize,
+} from "./window-size.js";
 import { repairBrokenTokenImages } from "./scene-images.js";
 
 // index.html?view=dice is the separate dice window
@@ -402,11 +407,12 @@ async function openCornerPopover({ id, url, width, height, corner }) {
 
 async function openDiceWindow(corner = loadCorner(DICE_CORNER_KEY, "br")) {
   saveCorner(DICE_CORNER_KEY, corner);
+  const size = loadSavedWindowSize(DICE_SIZE_CONFIG) || DICE_SIZE_CONFIG.presets[0];
   await openCornerPopover({
     id: DICE_WINDOW_ID,
     url: "./index.html?view=dice",
-    width: 340,
-    height: 520,
+    width: size.width,
+    height: size.height,
     corner,
   });
 }
@@ -423,11 +429,13 @@ async function openHeroWindow(slot = 1, { corner, charId } = {}) {
   }
   const qs = new URLSearchParams({ view: "hero", slot: String(s) });
   if (targetChar) qs.set("charId", targetChar);
+  const cfg = heroSizeConfig(s);
+  const size = loadSavedWindowSize(cfg) || cfg.presets[0];
   await openCornerPopover({
     id: heroWindowId(s),
     url: `./index.html?${qs.toString()}`,
-    width: 400,
-    height: 600,
+    width: size.width,
+    height: size.height,
     corner: nextCorner,
   });
 }
@@ -435,12 +443,13 @@ async function openHeroWindow(slot = 1, { corner, charId } = {}) {
 function setupCornerWindowChrome({ bodyClass, title, corner, onCorner, onClose, closeTitle }) {
   document.body.classList.add(bodyClass);
   const header = document.querySelector(".app-header");
-  if (!header) return;
+  if (!header) return null;
   const brand = header.querySelector(".brand");
   if (brand) brand.insertAdjacentHTML("beforeend", `<span class="dice-win-title">${esc(title)}</span>`);
   const bar = document.createElement("div");
   bar.className = "dice-win-actions";
   bar.innerHTML = `
+    <button class="btn btn-xxs" data-act="corner-size-btn" title="Розмір вікна">⤢</button>
     ${[
       ["tl", "↖", "У лівий верхній кут"],
       ["tr", "↗", "У правий верхній кут"],
@@ -459,10 +468,11 @@ function setupCornerWindowChrome({ bodyClass, title, corner, onCorner, onClose, 
     btn.addEventListener("click", () => onCorner(btn.dataset.corner))
   );
   bar.querySelector('[data-act="close-corner-window"]').addEventListener("click", onClose);
+  return { sizeBtn: bar.querySelector('[data-act="corner-size-btn"]'), corner };
 }
 
 function setupDiceWindowChrome() {
-  setupCornerWindowChrome({
+  return setupCornerWindowChrome({
     bodyClass: "dice-view",
     title: "🎲 Кубики",
     corner: loadCorner(DICE_CORNER_KEY, "br"),
@@ -473,7 +483,7 @@ function setupDiceWindowChrome() {
 }
 
 function setupHeroWindowChrome(slot) {
-  setupCornerWindowChrome({
+  return setupCornerWindowChrome({
     bodyClass: "hero-view",
     title: `🧙 Герой ${slot}`,
     corner: loadCorner(heroCornerKey(slot), HERO_WINDOW_DEFAULTS[slot] || "tl"),
@@ -1124,18 +1134,24 @@ async function boot() {
 /** The separate dice window: the same rolls and history, without the bridge, menus or auto-combat. */
 async function bootDiceWindow() {
   document.title = "Кубики — D&D 5e";
-  setupDiceWindowChrome();
+  const chrome = setupDiceWindowChrome();
   store.passive = true;
   store.subscribe(() => renderer.request());
   store.onRollBroadcast((roll) => showRollToast(roll));
   await store.init();
+  setupWindowResize({
+    popoverId: DICE_WINDOW_ID,
+    config: DICE_SIZE_CONFIG,
+    corner: chrome?.corner,
+    button: chrome?.sizeBtn,
+  }).catch((err) => console.warn("Dice window resize skipped:", err));
   render();
 }
 
 /** One of the two separate hero sheet windows: full sheet editing and rolls, without the bridge, menus or auto-combat. */
 async function bootHeroWindow() {
   document.title = `Герой ${HERO_SLOT} — D&D 5e`;
-  setupHeroWindowChrome(HERO_SLOT);
+  const chrome = setupHeroWindowChrome(HERO_SLOT);
   const initialCharId = INITIAL_HERO_CHAR_ID || loadHeroCharId(HERO_SLOT);
   if (INITIAL_HERO_CHAR_ID) saveHeroCharId(HERO_SLOT, INITIAL_HERO_CHAR_ID);
   uiState.activeTab = "characters";
@@ -1146,6 +1162,12 @@ async function bootHeroWindow() {
   store.onHpChange((change) => syncBarsAfterHpChange(change));
   store.onRollBroadcast((roll) => showRollToast(roll));
   await store.init();
+  setupWindowResize({
+    popoverId: heroWindowId(HERO_SLOT),
+    config: heroSizeConfig(HERO_SLOT),
+    corner: chrome?.corner,
+    button: chrome?.sizeBtn,
+  }).catch((err) => console.warn("Hero window resize skipped:", err));
   render();
 }
 

@@ -1739,16 +1739,26 @@ body.is-resizing * {
   cursor: nwse-resize !important;
   user-select: none !important;
 }
+body.resize-from-left .resize-grip {
+  left: 14px;
+  right: auto;
+  cursor: nesw-resize;
+}
+body.resize-from-left .resize-grip::before {
+  content: "⤢";
+}
+body.is-resizing.resize-from-left,
+body.is-resizing.resize-from-left * {
+  cursor: nesw-resize !important;
+}
 
 /* Separate dice window (index.html?view=dice) and hero windows (index.html?view=hero&slot=1|2) */
 body.dice-view .tabs,
 body.dice-view .header-actions,
 body.dice-view #settings-drawer,
-body.dice-view .resize-grip,
 body.hero-view .tabs,
 body.hero-view .header-actions,
-body.hero-view #settings-drawer,
-body.hero-view .resize-grip {
+body.hero-view #settings-drawer {
   display: none !important;
 }
 .hero-popout-bar {
