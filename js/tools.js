@@ -1,6 +1,7 @@
 import OBR from "./obr-sdk.js";
 import { rollFormula } from "./dice.js";
 import { store, uid } from "./store.js";
+import { searchLoot, lootFullText, attentionLevel, BIOMES } from "./loot.js";
 import { ICON_EYE, ICON_TRASH, ICON_DICE, ICON_COPY } from "./icons.js";
 
 function esc(str) {
@@ -67,55 +68,6 @@ const NAME_POOLS = {
   orcs: ["Ґром", "Урґак", "Шарка", "Зуґ-Зуґ", "Кроґ", "Морґа", "Сніґ", "Блізґ", "Драк", "Ґоббо", "Ріппер", "Скрітч"],
   taverns: ["Кам’яний Флірт", "П’яний Василиск", "Срібна Сова", "У Старого Бочки", "Притулок Мандрівника", "Золотий Гриф", "Тінь Дракона", "Кухоль і Меч"],
 };
-
-const LOOT_ITEMS = {
-  low: [
-    "Зілля лікування (2d4+2)",
-    "Смолоскип вічного вогню",
-    "Срібний перстень (15 зм)",
-    "Флакон з кислотою",
-    "Запечатаний лист із сургучем",
-    "Набір злодійських відмичок",
-    "Шовкова мотузка 50 фт",
-    "Амулет удачі (+1 до 1 кидка)",
-    "Бочонок алхімічного вогню (кидок 20 фт, 1d4/хід)",
-    "Порохова хлопавка «Привіт із Чернигера» (2d6 вогнем, радіус 10 фт)",
-    "Імперський знак пошани (20 зм, пропускає через варту)",
-    "Підзорна труба з пошкодженою лінзою (25 зм)",
-    "Позолочений кубок з фальшивим дном (18 зм)",
-    "Флакон святої води (2d6 променистою по нежиті)",
-    "Сумка димного порошку (хмара 15 фт на 1 раунд)",
-    "Кістяна люлька дивного скелета (іноді сама димить)",
-    "Чорнильниця з невидимим чорнилом (20 зм)",
-    "Кишеньковий годинник із тріснутим склом (30 зм)",
-    "Пляшка міцного чернигерського самогону (+1 до ряткидків від страху на 1 год)",
-    "Пошкоджений ельфійський компас (іноді показує на найближчого ельфа)",
-    "Зола фенікса у пробірці (25 зм, яскравий спалах на 1 раунд)",
-    "Кайдани колектора з ключиком (СЛ 15 Сили, щоб розірвати)",
-    "Запальничка-кресало гномів (запалює фітіль за бонусну дію)",
-    "Бронзова маска імперського писаря (15 зм, +1 до Залякування)",
-    "Жменька скляних кульок (розсипати на 10×10 фт, СЛ 10 СПР або падає ниць)",
-    "Стара гральна колода з крапленими тузами (10 зм)",
-    "Отруйна голка-булавка (1d4 колючої + 1d4 отрутою, 1 заряд)",
-    "Квитанція на невідомий пакунок у таверні (15 зм або сюрприз)",
-    "Пір’яний плащ-маскування (+1 до Скритності в сутінках)",
-    "Кишеньковий ліхтарик із лінзою (конус світла 30 фт)",
-    "Фляга протиотрути (перевага на ряткидки від отрути на 1 год)",
-    "Мідний дзвіночок на нитці (сигнальна пастка для табору)",
-    "Записка із шифром Чорного Крука (цінна для торговців інфою)",
-    "Зламаний срібний годинник-компас (15 зм, приємно цокає)",
-    "Гілочка сушеного чебрецю (відволікає вовків і собак)",
-    "Пластина імперської сталі (матеріал для винахідника, 20 зм)",
-    "Кремнієвий свисток-приманка (імітує крик крука або сови)",
-    "Шкіряний гаманець із 3 щасливими мідяками (15 зм на удачу)",
-  ],
-  mid: ["Велике зілля лікування (4d4+4)", "Зброя +1 (руна на вибір)", "Сувій заклинання 3-го рівня", "Плащ захисту (+1 КБ і спаси)", "Самоцвіт рубін (150 зм)", "Сумка зберігання (Bag of Holding)", "Зілля невидимості"],
-  high: ["Найвище зілля лікування (8d4+8)", "Обладунок +2", "Сувій заклинання 6-го рівня", "Діамант (500 зм)", "Кільце опору стихії", "Чоботи крилатого польоту", "Жезл вогняних куль"],
-};
-
-function pickRandom(arr) {
-  return arr[Math.floor(Math.random() * arr.length)];
-}
 
 export function renderToolsTab(container, snap, uiState, callbacks) {
   const isGM = snap.role === "GM";
@@ -361,11 +313,26 @@ function renderNotesSub(body, snap) {
   });
 }
 
+function attentionHint(value) {
+  const level = attentionLevel(value);
+  return level ? `Увага ${value}: гравець ${level.note}.` : "Увага порожня: звичайна знахідка без підказок.";
+}
+
 function renderGeneratorSub(body, snap, uiState, callbacks) {
   const cat = uiState.genNameCat || "humans";
   const tier = uiState.genLootTier || "low";
   const names = uiState.genNames || [];
   const loot = uiState.genLoot || null;
+  const biome = uiState.genLootBiome || "";
+  const attention = uiState.genLootAttention ?? "";
+  const lootItems = loot ? [loot.item, loot.extra].filter(Boolean) : [];
+  // Останній кидок Сприйняття кожного гравця, щоб не переписувати число руками
+  const attentionRolls = [];
+  for (const roll of snap.rolls || []) {
+    if (!/: Сприйняття$/.test(roll.label || "") || !Number.isFinite(Number(roll.total))) continue;
+    if (attentionRolls.some((x) => x.roller === roll.roller)) continue;
+    attentionRolls.push(roll);
+  }
 
   body.innerHTML = `
     <div class="card">
@@ -403,14 +370,36 @@ function renderGeneratorSub(body, snap, uiState, callbacks) {
         </select>
         <button class="btn btn-sm btn-gold" id="gen-loot-btn">💰 Скарб</button>
       </div>
+      <div class="form-row" style="margin-top:6px">
+        <select id="gen-loot-biome" class="select select-sm" title="Біом: де шукають">
+          <option value="">Будь-який біом</option>
+          ${Object.entries(BIOMES).map(([id, b]) => `<option value="${id}" ${biome === id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}
+        </select>
+        <input id="gen-loot-attention" class="input" type="number" style="width:90px" value="${esc(attention)}" placeholder="Увага" title="Скільки гравець викинув на Увагу (Сприйняття). Порожньо: не враховувати" />
+      </div>
+      ${
+        attentionRolls.length > 0
+          ? `<div class="gen-list">${attentionRolls
+              .map((x) => `<button class="gen-chip" data-attention="${esc(x.total)}" title="Підставити останній кидок Сприйняття">${ICON_DICE} ${esc(x.roller)}: ${esc(x.total)}</button>`)
+              .join("")}</div>`
+          : ""
+      }
+      <p class="settings-hint" id="gen-loot-attention-hint">${esc(attentionHint(attention))}</p>
       ${
         loot
           ? `<div class="loot-result">
               <div><b>Монети:</b> ${esc(loot.coins)}</div>
-              <div><b>Знахідка:</b> ${esc(loot.item)}</div>
+              ${loot.place ? `<div><b>Де:</b> ${esc(loot.place)}</div>` : ""}
+              ${lootItems.map((it, i) => `
+              <div><b>${i ? "Друга знахідка" : "Знахідка"}:</b> ${esc(it.name)}</div>
+              ${it.look ? `<div><b>Бачать:</b> ${esc(it.look)}</div>` : ""}
+              ${it.secret ? `<div><b>Секрет:</b> ${esc(it.secret)}</div>` : ""}
+              ${it.price ? `<div><b>Ціна:</b> ${esc(it.price)}</div>` : ""}
+              ${it.hint ? `<div><b>Гравець помітив:</b> ${esc(it.hint)}</div>` : ""}`).join("")}
               <div class="btn-row" style="margin-top:6px">
                 <button class="btn btn-xs" id="loot-to-notes">+ В нотатки</button>
                 <button class="btn btn-xs btn-primary" id="loot-to-log">📢 Показати гравцям</button>
+                ${lootItems.some((it) => it.secret) ? `<button class="btn btn-xs" id="loot-reveal" title="Гравці побачать дію та ціну">🔓 Розкрити секрет</button>` : ""}
               </div>
             </div>`
           : ""
@@ -450,6 +439,22 @@ function renderGeneratorSub(body, snap, uiState, callbacks) {
     uiState.genLootTier = e.target.value;
   });
 
+  body.querySelector("#gen-loot-biome")?.addEventListener("change", (e) => {
+    uiState.genLootBiome = e.target.value;
+  });
+
+  body.querySelector("#gen-loot-attention")?.addEventListener("input", (e) => {
+    uiState.genLootAttention = e.target.value;
+    body.querySelector("#gen-loot-attention-hint").textContent = attentionHint(e.target.value);
+  });
+
+  body.querySelectorAll("[data-attention]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      uiState.genLootAttention = btn.dataset.attention;
+      callbacks.rerender();
+    });
+  });
+
   body.querySelector("#gen-loot-btn")?.addEventListener("click", () => {
     const t = uiState.genLootTier || "low";
     let gp = 0;
@@ -463,16 +468,17 @@ function renderGeneratorSub(body, snap, uiState, callbacks) {
     } else {
       gp = rollFormula("4d10").total * 50;
     }
-    uiState.genLoot = {
-      coins: `${gp} ЗМ${sp > 0 ? `, ${sp} СМ` : ""}`,
-      item: pickRandom(LOOT_ITEMS[t]),
-    };
+    const found = searchLoot({ tier: t, biome: uiState.genLootBiome, attention: uiState.genLootAttention });
+    gp = Math.floor(gp * found.coinFactor);
+    sp = Math.floor(sp * found.coinFactor);
+    const coins = [gp > 0 && `${gp} ЗМ`, sp > 0 && `${sp} СМ`].filter(Boolean).join(", ") || "немає";
+    uiState.genLoot = { ...found, coins };
     callbacks.rerender();
   });
 
   body.querySelector("#loot-to-notes")?.addEventListener("click", async () => {
     if (!loot) return;
-    const line = `Скарб: ${loot.coins} + ${loot.item}`;
+    const line = `Скарб${loot.place ? ` (${loot.place})` : ""}: монети ${loot.coins} + ${lootItems.map(lootFullText).join(" + ")}`;
     const prev = store.getSnapshot().gmNotes.trimEnd();
     await store.setGmNotes(prev ? `${prev}\n${line}` : line);
     if (OBR.isAvailable) {
@@ -480,20 +486,28 @@ function renderGeneratorSub(body, snap, uiState, callbacks) {
     }
   });
 
+  // Гравцям іде лише те, що видно зовні; дію та ціну відкриває окрема кнопка
   body.querySelector("#loot-to-log")?.addEventListener("click", async () => {
     if (!loot) return;
-    await store.recordRoll({
-      id: uid("loot"),
-      timestamp: Date.now(),
-      roller: "Скарбниця",
-      label: `Здобич: ${loot.item}`,
-      formula: loot.coins,
-      mode: "normal",
-      secret: false,
-      total: "💰",
-      breakdown: `${loot.coins} + ${loot.item}`,
-      isCrit: false,
-      isFumble: false,
+    await store.shareCard({
+      from: "Скарбниця",
+      title: "Здобич",
+      text: [
+        loot.place && `Де: ${loot.place}`,
+        ...lootItems.map((it) => [it.name, it.look, it.hint && `Помічено: ${it.hint}`].filter(Boolean).join("\n")),
+        `Монети: ${loot.coins}`,
+      ].filter(Boolean).join("\n"),
     });
+  });
+
+  body.querySelector("#loot-reveal")?.addEventListener("click", async () => {
+    if (!loot) return;
+    for (const { name, secret, price } of lootItems.filter((it) => it.secret)) {
+      await store.shareCard({
+        from: "Скарбниця",
+        title: name,
+        text: [secret, price && `Ціна: ${price}`].filter(Boolean).join("\n"),
+      });
+    }
   });
 }
